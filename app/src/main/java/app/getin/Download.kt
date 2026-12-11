@@ -1,0 +1,268 @@
+package app.getin
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.IBinder
+import androidx.compose.runtime.*
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import android.app.Application
+import java.io.File
+
+object Engine {
+    private val lock = Any()
+    private var done = false
+    fun init(app: Application) {
+        synchronized(lock) {
+            if (done) return
+            YoutubeDL.getInstance().init(app)
+            FFmpeg.getInstance().init(app)
+            done = true
+        }
+    }
+}
+
+enum class JobState { QUEUED, RUNNING, DONE, FAILED, CANCELLED }
+
+class Job(
+    val id: String,
+    val info: MediaInfo,
+    val audio: Boolean,
+    val video: VideoOpt?,
+    val aud: AudioOpt?,
+    val label: String
+) {
+    var state by mutableStateOf(JobState.QUEUED)
+    var progress by mutableFloatStateOf(0f)
+    var status by mutableStateOf("Waiting…")
+    var error by mutableStateOf("")
+    var savedUri by mutableStateOf<Uri?>(null)
+    var savedMime by mutableStateOf("*/*")
+    var savedName by mutableStateOf("")
+    @Volatile
+    var cancelled = false
+}
+
+object Queue {
+    val jobs = mutableStateListOf<Job>()
+
+    fun add(ctx: Context, info: MediaInfo, audio: Boolean, v: VideoOpt?, a: AudioOpt?) {
+        val label = if (audio) (a?.label ?: "Audio") else (v?.label ?: "Video")
+        jobs.add(Job("getin-" + System.nanoTime(), info, audio, v, a, label))
+        ContextCompat.startForegroundService(ctx, Intent(ctx, DownloadService::class.java))
+    }
+
+    fun cancel(j: Job) {
+        j.cancelled = true
+        if (j.state == JobState.QUEUED) {
+            j.state = JobState.CANCELLED
+            j.status = "Cancelled"
+        } else if (j.state == JobState.RUNNING) {
+            try { YoutubeDL.getInstance().destroyProcessById(j.id) } catch (e: Exception) { }
+        }
+    }
+
+    fun remove(j: Job) {
+        if (j.state != JobState.RUNNING) jobs.remove(j)
+    }
+
+    fun clearFinished() {
+        jobs.removeAll { it.state != JobState.QUEUED && it.state != JobState.RUNNING }
+    }
+}
+
+class DownloadService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
+    private var looping = false
+    private var lastStartId = 0
+    private var lastPct = -2
+    private val CH = "getin_dl"
+    private val CH_DONE = "getin_done"
+    private val NID = 1
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CH, "Downloads", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CH_DONE, "Completed", NotificationManager.IMPORTANCE_DEFAULT))
+        startForeground(NID, notif("GetIn", "Starting…", -1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        synchronized(lock) {
+            lastStartId = startId
+            if (!looping) {
+                looping = true
+                scope.launch { loop() }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun loop() {
+        while (true) {
+            val job = synchronized(lock) {
+                val n = Queue.jobs.firstOrNull { it.state == JobState.QUEUED }
+                if (n == null) looping = false else n.state = JobState.RUNNING
+                n
+            } ?: break
+            runJob(job)
+        }
+        synchronized(lock) {
+            if (!looping) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(lastStartId)
+            }
+        }
+    }
+
+    private fun notif(title: String, text: String, pct: Int): Notification {
+        val pi = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        val b = NotificationCompat.Builder(this, CH)
+            .setSmallIcon(R.drawable.ic_logo)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pi)
+        if (pct >= 0) b.setProgress(100, pct, false) else b.setProgress(0, 0, true)
+        return b.build()
+    }
+
+    private fun update(job: Job) {
+        val pct = if (job.status.startsWith("Downloading")) (job.progress * 100).toInt() else -1
+        val key = pct * 1000 + job.status.length
+        if (key == lastPct) return
+        lastPct = key
+        val waiting = Queue.jobs.count { it.state == JobState.QUEUED }
+        val text = job.status + (if (waiting > 0) " · +$waiting in queue" else "")
+        getSystemService(NotificationManager::class.java).notify(NID, notif(job.info.title, text, pct))
+    }
+
+    private fun buildRequest(job: Job, dir: File): YoutubeDLRequest {
+        val req = YoutubeDLRequest(job.info.webUrl)
+        req.addOption("--no-playlist")
+        req.addOption("--no-mtime")
+        req.addOption("-N", "4")
+        req.addOption("-o", dir.absolutePath + "/%(title).80s [%(id)s].%(ext)s")
+        if (job.audio) {
+            val o = job.aud
+            req.addOption("-f", "ba/b")
+            req.addOption("-x")
+            if (o == null || o.kbps == 0) {
+                req.addOption("--audio-format", "best")
+            } else {
+                req.addOption("--audio-format", "mp3")
+                req.addOption("--audio-quality", "${o.kbps}K")
+            }
+            req.addOption("--embed-metadata")
+        } else {
+            val h = job.video?.selHeight ?: 0
+            val sel = if (h <= 0) "bv*+ba/b"
+            else "bv*[height<=$h][ext=mp4]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/b"
+            req.addOption("-f", sel)
+            req.addOption("--merge-output-format", "mp4")
+        }
+        return req
+    }
+
+    private fun runJob(job: Job) {
+        val app = application
+        val dir = File(app.getExternalFilesDir(null) ?: app.filesDir, "dl/" + job.id)
+        try {
+            Engine.init(app)
+            var attempt = 0
+            while (true) {
+                try {
+                    dir.deleteRecursively()
+                    dir.mkdirs()
+                    job.status = if (attempt == 0) "Starting…" else "Retrying…"
+                    update(job)
+                    val req = buildRequest(job, dir)
+                    YoutubeDL.getInstance().execute(req, job.id) { p, eta, line ->
+                        val l = line ?: ""
+                        if (l.contains("[Merger]") || l.contains("[ExtractAudio]") ||
+                            l.contains("[VideoConvertor]") || l.contains("[Fixup")
+                        ) {
+                            job.status = "Processing…"
+                        } else if (p.toFloat() >= 0f) {
+                            job.progress = (p.toFloat() / 100f).coerceIn(0f, 1f)
+                            job.status = "Downloading ${p.toInt()}%" + (if (eta > 0) " · ${eta}s left" else "")
+                        }
+                        update(job)
+                    }
+                    break
+                } catch (e: Exception) {
+                    if (job.cancelled || attempt >= 1) throw e
+                    attempt++
+                    job.status = "Updating engine…"
+                    update(job)
+                    val r: String? = try {
+                        YoutubeDL.getInstance().updateYoutubeDL(app)?.toString()
+                    } catch (x: Exception) {
+                        null
+                    }
+                    if (r == null || r == "ALREADY_UP_TO_DATE") throw e
+                }
+            }
+            val f = dir.listFiles()
+                ?.filter { it.isFile && it.extension.lowercase() !in listOf("part", "ytdl", "json", "tmp", "temp") }
+                ?.maxByOrNull { it.lastModified() }
+                ?: throw Exception("Output file nahi mili")
+            job.status = "Saving…"
+            update(job)
+            val name = f.name
+            val res = saveToDownloads(app, f)
+            job.savedUri = res.first
+            job.savedMime = res.second
+            job.savedName = name
+            job.progress = 1f
+            job.status = "Saved ✓"
+            job.state = JobState.DONE
+            val done = NotificationCompat.Builder(this, CH_DONE)
+                .setSmallIcon(R.drawable.ic_logo)
+                .setContentTitle("Download complete")
+                .setContentText(job.info.title)
+                .setAutoCancel(true)
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+                    )
+                )
+                .build()
+            getSystemService(NotificationManager::class.java).notify(1000 + (job.id.hashCode() and 0xFFFF), done)
+        } catch (e: Exception) {
+            if (job.cancelled) {
+                job.state = JobState.CANCELLED
+                job.status = "Cancelled"
+            } else {
+                job.error = cleanErr(e.message)
+                job.state = JobState.FAILED
+                job.status = "Failed"
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+    }
+}

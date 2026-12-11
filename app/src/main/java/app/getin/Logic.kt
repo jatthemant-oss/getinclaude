@@ -173,6 +173,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     var engineMsg by mutableStateOf("Preparing engine…")
     private var updating = false
     private var autoStart = false
+    private var lastAuto = ""
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -216,7 +217,20 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun autoFromClipboard(raw: String?) {
+        val link = extractUrl(raw ?: "") ?: return
+        if (link == lastAuto) return
+        lastAuto = link
+        if (phase == Phase.LOADING) return
+        if (info != null && url.isNotBlank()) return
+        url = link
+        info = null
+        phase = Phase.IDLE
+        if (engineReady) analyze() else autoStart = true
+    }
+
     fun receiveShared(text: String) {
+        lastAuto = extractUrl(text) ?: ""
         url = text
         info = null
         phase = Phase.IDLE

@@ -2,6 +2,7 @@ package app.getin
 
 import android.Manifest
 import android.content.Context
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -22,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -31,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -38,6 +41,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import coil.compose.AsyncImage
 
 val Bg = Color(0xFF000000)
@@ -130,6 +135,37 @@ fun TabPill(text: String, selected: Boolean, modifier: Modifier, onClick: () -> 
     }
 }
 
+fun readClip(ctx: Context): String? = try {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    val c = cm?.primaryClip
+    if (c != null && c.itemCount > 0) c.getItemAt(0).coerceToText(ctx)?.toString() else null
+} catch (e: Exception) {
+    null
+}
+
+@Composable
+fun ThumbBox(thumb: String?) {
+    val sh = RoundedCornerShape(10.dp)
+    Box(
+        Modifier
+            .size(58.dp)
+            .clip(sh)
+            .background(Color(0xFF17171A))
+            .border(1.dp, Line, sh),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(painterResource(R.drawable.ic_logo), null, Modifier.size(22.dp))
+        if (!thumb.isNullOrEmpty()) {
+            AsyncImage(
+                model = thumb,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
 @Composable
 fun JobCard(j: Job, ctx: Context) {
     val shape = RoundedCornerShape(16.dp)
@@ -143,6 +179,8 @@ fun JobCard(j: Job, ctx: Context) {
             .padding(start = 14.dp, top = 10.dp, end = 6.dp, bottom = 10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            ThumbBox(j.info.thumb)
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     j.info.title, color = Wht, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
@@ -192,6 +230,15 @@ fun Screen(vm: MainVM) {
     val ctx = LocalContext.current
     val clip = LocalClipboardManager.current
     val busy = vm.phase == Phase.LOADING
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) vm.autoFromClipboard(readClip(ctx))
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {

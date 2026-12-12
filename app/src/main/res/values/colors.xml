@@ -1,4 +1,3 @@
 <resources>
-    <color name="white">#FFFFFF</color>
-    <color name="accent_blue">#007AFF</color>
+    <color name="oled_black">#000000</color>
 </resources>

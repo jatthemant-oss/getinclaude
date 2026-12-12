@@ -143,23 +143,28 @@ private fun id3Frame(id: String, payload: ByteArray): ByteArray {
 }
 
 // Guarantees 100% cover art & edited title in every MP3 (Instagram Reels, YouTube, etc.)
-private fun embedMp3Id3(mp3File: File, title: String, thumbUrl: String?, headers: Map<String, String>) {
+private fun id3Utf16Frame(id: String, text: String): ByteArray {
+    val tBytes = text.toByteArray(Charsets.UTF_16LE)
+    val payload = ByteArray(3 + tBytes.size)
+    payload[0] = 0x01
+    payload[1] = 0xFF.toByte()
+    payload[2] = 0xFE.toByte()
+    System.arraycopy(tBytes, 0, payload, 3, tBytes.size)
+    return id3Frame(id, payload)
+}
+
+private fun embedMp3Id3(mp3File: File, title: String, artist: String, thumbUrl: String?, headers: Map<String, String>) {
     if (!mp3File.extension.equals("mp3", ignoreCase = true)) return
     try {
         val jpeg = downloadThumbJpeg(thumbUrl, headers)
         val frames = ByteArrayOutputStream()
 
-        // TIT2 frame (UTF-16LE with BOM for full English/Hindi/Unicode support)
+        // TIT2 (edited title), TPE1 (artist), TALB (album) in UTF-16LE with BOM
         val cleanTitle = title.trim()
-        if (cleanTitle.isNotEmpty()) {
-            val tBytes = cleanTitle.toByteArray(Charsets.UTF_16LE)
-            val tit2 = ByteArray(3 + tBytes.size)
-            tit2[0] = 0x01
-            tit2[1] = 0xFF.toByte()
-            tit2[2] = 0xFE.toByte()
-            System.arraycopy(tBytes, 0, tit2, 3, tBytes.size)
-            frames.write(id3Frame("TIT2", tit2))
-        }
+        if (cleanTitle.isNotEmpty()) frames.write(id3Utf16Frame("TIT2", cleanTitle))
+        val cleanArtist = artist.trim()
+        if (cleanArtist.isNotEmpty()) frames.write(id3Utf16Frame("TPE1", cleanArtist))
+        frames.write(id3Utf16Frame("TALB", "GetIn"))
 
         // APIC frame (Front Cover JPEG)
         if (jpeg != null && jpeg.isNotEmpty()) {
@@ -295,31 +300,33 @@ class DownloadService : Service() {
         val req = YoutubeDLRequest(job.info.webUrl)
         req.addOption("--no-playlist")
         req.addOption("--no-mtime")
+        req.addOption("--no-check-certificates")
+        req.addOption("--geo-bypass")
+        req.addOption("--retries", "5")
+        req.addOption("--fragment-retries", "5")
+        req.addOption("--extractor-retries", "3")
         req.addOption("--windows-filenames")
         req.addOption("-N", "8")
         req.addOption("--http-chunk-size", "10M")
         req.addOption("-o", dir.absolutePath + "/%(title).80s [%(id)s].%(ext)s")
         if (job.audio) {
             val o = job.aud
-            req.addOption("-f", "ba[ext=m4a]/ba/b")
+            req.addOption("-f", "ba/b")
             req.addOption("-x")
+            req.addOption("--audio-format", "mp3")
             if (o == null || o.kbps == 0) {
-                req.addOption("--audio-format", "m4a")
+                req.addOption("--audio-quality", "0")
             } else {
-                req.addOption("--audio-format", "mp3")
                 req.addOption("--audio-quality", "${o.kbps}K")
             }
             req.addOption("--embed-metadata")
-            if (embedThumb) {
-                req.addOption("--embed-thumbnail")
-                req.addOption("--convert-thumbnails", "jpg")
-            }
         } else {
             val h = job.video?.selHeight ?: 0
-            val sel = if (h <= 0) "bv*+ba/b"
-            else "bv*[height<=$h][ext=mp4]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/b"
+            val sel = if (h <= 0) "bv*+ba/b/bv*"
+            else "bv*[height<=$h][ext=mp4]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/bv*[height<=$h]/bv*+ba/b/bv*"
             req.addOption("-f", sel)
             req.addOption("--merge-output-format", "mp4")
+            req.addOption("--remux-video", "mp4")
             req.addOption("--embed-metadata")
             if (embedThumb) {
                 req.addOption("--embed-thumbnail")
@@ -411,9 +418,9 @@ class DownloadService : Service() {
             job.status = "Downloading 98%"
             update(job)
             if (job.audio && f.extension.equals("mp3", ignoreCase = true)) {
-                embedMp3Id3(f, job.info.title, job.info.thumb, job.info.reqHeaders)
+                embedMp3Id3(f, job.info.title, job.info.uploader, job.info.thumb, job.info.reqHeaders)
             }
-            val res = saveToMedia(app, f, job.audio, job.info.title)
+            val res = saveToMedia(app, f, job.audio, job.info.title, job.info.uploader)
             job.savedUri = res.first
             job.savedMime = res.second
             job.savedName = job.info.title

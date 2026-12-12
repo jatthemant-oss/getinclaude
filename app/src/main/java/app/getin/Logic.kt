@@ -222,9 +222,9 @@ fun parseInfo(json: String, link: String): MediaInfo {
     }
 
     val audios = ArrayList<AudioOpt>()
-    val origSub = if (srcAbr > 0) "${srcExt.uppercase()} · ~${srcAbr}k" else "Source quality"
-    val origSize = if (bestAudioSize > 0L) bestAudioSize else if (durSec > 0.0) (128.0 * 125.0 * durSec).toLong() else 0L
-    audios.add(AudioOpt(0, "Original", origSub, origSize))
+    val origSub = if (srcAbr > 0) "Best MP3 · ~${srcAbr}k" else "Best MP3"
+    val origSize = if (bestAudioSize > 0L) bestAudioSize else if (durSec > 0.0) (192.0 * 125.0 * durSec).toLong() else 0L
+    audios.add(AudioOpt(0, "Best MP3", origSub, origSize))
     for (t in listOf(320, 192, 160, 128)) {
         if (srcAbr == 0 || t <= srcAbr + 8) {
             val mp3Size = if (durSec > 0.0) (t * 125.0 * durSec).toLong() + 45_000L else 0L
@@ -296,30 +296,33 @@ fun sanitizeFilename(name: String): String =
         .trim()
         .take(100)
 
-fun saveToMedia(ctx: Context, f: File, isAudio: Boolean, customTitle: String? = null): Pair<Uri, String> {
-    val ext = f.extension.lowercase()
+fun saveToMedia(
+    ctx: Context,
+    f: File,
+    isAudio: Boolean,
+    customTitle: String? = null,
+    artist: String? = null
+): Pair<Uri, String> {
+    val ext = f.extension.lowercase().ifEmpty { if (isAudio) "mp3" else "mp4" }
     val mime = when (ext) {
         "mp3" -> "audio/mpeg"
         "m4a" -> "audio/mp4"
         "mp4" -> "video/mp4"
+        "webm" -> if (isAudio) "audio/webm" else "video/webm"
         else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
             ?: if (isAudio) "audio/mpeg" else "video/mp4"
     }
     val cleanTitle = customTitle?.let { sanitizeFilename(it) }.orEmpty()
-    val displayName = if (cleanTitle.isNotEmpty()) {
-        if (ext.isNotEmpty()) "$cleanTitle.$ext" else cleanTitle
-    } else {
-        f.name
-    }
+    val displayName = if (cleanTitle.isNotEmpty()) "$cleanTitle.$ext" else f.name
     val targetUri = if (isAudio) {
         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     } else {
-        MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
     }
     val relPath = if (isAudio) {
         Environment.DIRECTORY_MUSIC + "/GetIn"
     } else {
-        Environment.DIRECTORY_DOWNLOADS + "/GetIn"
+        Environment.DIRECTORY_MOVIES + "/GetIn"
     }
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
@@ -329,6 +332,11 @@ fun saveToMedia(ctx: Context, f: File, isAudio: Boolean, customTitle: String? = 
         if (isAudio) {
             put(MediaStore.Audio.Media.IS_MUSIC, 1)
             if (cleanTitle.isNotEmpty()) put(MediaStore.Audio.Media.TITLE, cleanTitle)
+            val cleanArtist = artist?.trim().orEmpty()
+            if (cleanArtist.isNotEmpty()) put(MediaStore.Audio.Media.ARTIST, cleanArtist)
+            put(MediaStore.Audio.Media.ALBUM, "GetIn")
+        } else {
+            if (cleanTitle.isNotEmpty()) put(MediaStore.Video.Media.TITLE, cleanTitle)
         }
     }
     val uri = ctx.contentResolver.insert(targetUri, values)
@@ -467,7 +475,10 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 req.addOption("-J")
                 req.addOption("--no-playlist")
                 req.addOption("--no-warnings")
-                req.addOption("--socket-timeout", "15")
+                req.addOption("--no-check-certificates")
+                req.addOption("--geo-bypass")
+                req.addOption("--extractor-retries", "3")
+                req.addOption("--socket-timeout", "25")
                 val resp = YoutubeDL.getInstance().execute(req)
                 val parsed = parseInfo(resp.out, link)
                 val mi = enrichTrueSizes(parsed)

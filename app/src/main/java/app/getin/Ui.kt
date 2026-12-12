@@ -76,7 +76,7 @@ fun openUri(ctx: Context, uri: Uri, mime: String) {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         )
     } catch (e: Exception) {
-        Toast.makeText(ctx, "Open nahi ho paya — Downloads/GetIn me dekho", Toast.LENGTH_LONG).show()
+        Toast.makeText(ctx, "Open nahi ho paya — Movies/GetIn ya Music/GetIn me dekho", Toast.LENGTH_LONG).show()
     }
 }
 
@@ -623,7 +623,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
                         Box(Modifier.weight(1f)) {
                             if (vm.url.isEmpty()) {
                                 Text(
-                                    text = "YouTube or Instagram URL…",
+                                    text = "YouTube, Instagram, Pinterest, any link…",
                                     color = Muted,
                                     fontSize = 13.sp,
                                     maxLines = 1,

@@ -160,11 +160,21 @@ fun saveToDownloads(ctx: Context, f: File, customTitle: String? = null): Pair<Ur
         put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
         put(MediaStore.MediaColumns.MIME_TYPE, mime)
         put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/GetIn")
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
     }
     val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
         ?: throw Exception("Downloads me save nahi ho paya")
-    ctx.contentResolver.openOutputStream(uri)?.use { out ->
-        f.inputStream().use { it.copyTo(out) }
+    try {
+        ctx.contentResolver.openOutputStream(uri)?.use { out ->
+            f.inputStream().use { it.copyTo(out) }
+        }
+        val doneValues = ContentValues().apply {
+            put(MediaStore.MediaColumns.IS_PENDING, 0)
+        }
+        ctx.contentResolver.update(uri, doneValues, null, null)
+    } catch (e: Exception) {
+        ctx.contentResolver.delete(uri, null, null)
+        throw e
     }
     f.delete()
     return Pair(uri, mime)

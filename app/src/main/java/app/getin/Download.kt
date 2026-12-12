@@ -156,7 +156,7 @@ class DownloadService : Service() {
         getSystemService(NotificationManager::class.java).notify(NID, notif(job.info.title, text, pct))
     }
 
-    private fun buildRequest(job: Job, dir: File): YoutubeDLRequest {
+    private fun buildRequest(job: Job, dir: File, embedThumb: Boolean): YoutubeDLRequest {
         val req = YoutubeDLRequest(job.info.webUrl)
         req.addOption("--no-playlist")
         req.addOption("--no-mtime")
@@ -166,21 +166,30 @@ class DownloadService : Service() {
         req.addOption("-o", dir.absolutePath + "/%(title).80s [%(id)s].%(ext)s")
         if (job.audio) {
             val o = job.aud
-            req.addOption("-f", "ba/b")
+            req.addOption("-f", "ba[ext=m4a]/ba/b")
             req.addOption("-x")
             if (o == null || o.kbps == 0) {
-                req.addOption("--audio-format", "best")
+                req.addOption("--audio-format", "m4a")
             } else {
                 req.addOption("--audio-format", "mp3")
                 req.addOption("--audio-quality", "${o.kbps}K")
             }
             req.addOption("--embed-metadata")
+            if (embedThumb) {
+                req.addOption("--embed-thumbnail")
+                req.addOption("--convert-thumbnails", "jpg")
+            }
         } else {
             val h = job.video?.selHeight ?: 0
             val sel = if (h <= 0) "bv*+ba/b"
             else "bv*[height<=$h][ext=mp4]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/b"
             req.addOption("-f", sel)
             req.addOption("--merge-output-format", "mp4")
+            req.addOption("--embed-metadata")
+            if (embedThumb) {
+                req.addOption("--embed-thumbnail")
+                req.addOption("--convert-thumbnails", "jpg")
+            }
         }
         return req
     }
@@ -198,7 +207,7 @@ class DownloadService : Service() {
                     job.progress = 0.03f
                     job.status = if (attempt == 0) "Starting…" else "Retrying…"
                     update(job)
-                    val req = buildRequest(job, dir)
+                    val req = buildRequest(job, dir, embedThumb = (attempt == 0))
 
                     // Single-pass monotonic progress tracker (prevents 0->100% double-fill on video+audio streams)
                     var streamIdx = 0

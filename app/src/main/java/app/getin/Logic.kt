@@ -296,23 +296,43 @@ fun sanitizeFilename(name: String): String =
         .trim()
         .take(100)
 
-fun saveToDownloads(ctx: Context, f: File, customTitle: String? = null): Pair<Uri, String> {
+fun saveToMedia(ctx: Context, f: File, isAudio: Boolean, customTitle: String? = null): Pair<Uri, String> {
     val ext = f.extension.lowercase()
-    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+    val mime = when (ext) {
+        "mp3" -> "audio/mpeg"
+        "m4a" -> "audio/mp4"
+        "mp4" -> "video/mp4"
+        else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: if (isAudio) "audio/mpeg" else "video/mp4"
+    }
     val cleanTitle = customTitle?.let { sanitizeFilename(it) }.orEmpty()
     val displayName = if (cleanTitle.isNotEmpty()) {
         if (ext.isNotEmpty()) "$cleanTitle.$ext" else cleanTitle
     } else {
         f.name
     }
+    val targetUri = if (isAudio) {
+        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    } else {
+        MediaStore.Downloads.EXTERNAL_CONTENT_URI
+    }
+    val relPath = if (isAudio) {
+        Environment.DIRECTORY_MUSIC + "/GetIn"
+    } else {
+        Environment.DIRECTORY_DOWNLOADS + "/GetIn"
+    }
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
         put(MediaStore.MediaColumns.MIME_TYPE, mime)
-        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/GetIn")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
         put(MediaStore.MediaColumns.IS_PENDING, 1)
+        if (isAudio) {
+            put(MediaStore.Audio.Media.IS_MUSIC, 1)
+            if (cleanTitle.isNotEmpty()) put(MediaStore.Audio.Media.TITLE, cleanTitle)
+        }
     }
-    val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-        ?: throw Exception("Downloads me save nahi ho paya")
+    val uri = ctx.contentResolver.insert(targetUri, values)
+        ?: throw Exception("Save nahi ho paya")
     try {
         ctx.contentResolver.openOutputStream(uri)?.use { out ->
             f.inputStream().use { it.copyTo(out) }

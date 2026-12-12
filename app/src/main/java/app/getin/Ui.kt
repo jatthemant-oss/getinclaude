@@ -526,14 +526,16 @@ private fun NowView(vm: MainVM, ctx: Context) {
                     Spacer(Modifier.height(8.dp))
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 84.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         if (vm.editingTitle) {
                             MicroPill("Done", filled = true) { vm.editingTitle = false }
                         } else {
-                            MicroPill("Edit name") { vm.editingTitle = true }
+                            MicroPill("✎ Edit") { vm.editingTitle = true }
                         }
                         MicroPill("Change") { vm.dismiss() }
                     }

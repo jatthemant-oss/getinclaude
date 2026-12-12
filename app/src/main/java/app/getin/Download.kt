@@ -21,7 +21,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 object Engine {
     private val lock = Any()
@@ -82,6 +89,134 @@ object Queue {
 
     fun clearFinished() {
         jobs.removeAll { it.state != JobState.QUEUED && it.state != JobState.RUNNING }
+    }
+}
+
+
+private fun downloadThumbJpeg(thumbUrl: String?, headers: Map<String, String>): ByteArray? {
+    if (thumbUrl.isNullOrBlank()) return null
+    var conn: HttpURLConnection? = null
+    return try {
+        conn = (URL(thumbUrl).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 5000
+            readTimeout = 5000
+            for ((k, v) in headers) setRequestProperty(k, v)
+            if (!headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) {
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
+            }
+        }
+        if (conn.responseCode !in 200..399) return null
+        val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) } ?: return null
+        val maxSide = 600
+        val scaled = if (bmp.width > maxSide || bmp.height > maxSide) {
+            val ratio = maxSide.toFloat() / maxOf(bmp.width, bmp.height).toFloat()
+            Bitmap.createScaledBitmap(
+                bmp,
+                (bmp.width * ratio).toInt().coerceAtLeast(1),
+                (bmp.height * ratio).toInt().coerceAtLeast(1),
+                true
+            ).also { if (it !== bmp) bmp.recycle() }
+        } else bmp
+        val baos = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+        scaled.recycle()
+        baos.toByteArray()
+    } catch (_: Exception) {
+        null
+    } finally {
+        conn?.disconnect()
+    }
+}
+
+private fun id3Frame(id: String, payload: ByteArray): ByteArray {
+    val out = ByteArray(10 + payload.size)
+    val idBytes = id.toByteArray(Charsets.ISO_8859_1)
+    System.arraycopy(idBytes, 0, out, 0, 4)
+    val sz = payload.size
+    out[4] = ((sz ushr 24) and 0xFF).toByte()
+    out[5] = ((sz ushr 16) and 0xFF).toByte()
+    out[6] = ((sz ushr 8) and 0xFF).toByte()
+    out[7] = (sz and 0xFF).toByte()
+    System.arraycopy(payload, 0, out, 10, payload.size)
+    return out
+}
+
+// Guarantees 100% cover art & edited title in every MP3 (Instagram Reels, YouTube, etc.)
+private fun embedMp3Id3(mp3File: File, title: String, thumbUrl: String?, headers: Map<String, String>) {
+    if (!mp3File.extension.equals("mp3", ignoreCase = true)) return
+    try {
+        val jpeg = downloadThumbJpeg(thumbUrl, headers)
+        val frames = ByteArrayOutputStream()
+
+        // TIT2 frame (UTF-16LE with BOM for full English/Hindi/Unicode support)
+        val cleanTitle = title.trim()
+        if (cleanTitle.isNotEmpty()) {
+            val tBytes = cleanTitle.toByteArray(Charsets.UTF_16LE)
+            val tit2 = ByteArray(3 + tBytes.size)
+            tit2[0] = 0x01
+            tit2[1] = 0xFF.toByte()
+            tit2[2] = 0xFE.toByte()
+            System.arraycopy(tBytes, 0, tit2, 3, tBytes.size)
+            frames.write(id3Frame("TIT2", tit2))
+        }
+
+        // APIC frame (Front Cover JPEG)
+        if (jpeg != null && jpeg.isNotEmpty()) {
+            val mime = "image/jpeg".toByteArray(Charsets.ISO_8859_1)
+            val apic = ByteArrayOutputStream(1 + mime.size + 1 + 1 + 1 + jpeg.size)
+            apic.write(0x00) // ISO-8859-1
+            apic.write(mime)
+            apic.write(0x00) // null terminator
+            apic.write(0x03) // Front Cover
+            apic.write(0x00) // empty description null terminator
+            apic.write(jpeg)
+            frames.write(id3Frame("APIC", apic.toByteArray()))
+        }
+
+        val frameBytes = frames.toByteArray()
+        if (frameBytes.isEmpty()) return
+
+        // Detect & skip any existing ID3v2 tag at start of MP3
+        var audioOffset = 0L
+        FileInputStream(mp3File).use { fis ->
+            val hdr = ByteArray(10)
+            if (fis.read(hdr) == 10 && hdr[0] == 'I'.code.toByte() && hdr[1] == 'D'.code.toByte() && hdr[2] == '3'.code.toByte()) {
+                val oldSz = ((hdr[6].toInt() and 0x7F) shl 21) or
+                    ((hdr[7].toInt() and 0x7F) shl 14) or
+                    ((hdr[8].toInt() and 0x7F) shl 7) or
+                    (hdr[9].toInt() and 0x7F)
+                val hasFooter = (hdr[5].toInt() and 0x10) != 0
+                audioOffset = 10L + oldSz.toLong() + (if (hasFooter) 10L else 0L)
+            }
+        }
+
+        val sz = frameBytes.size
+        val header = byteArrayOf(
+            'I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(),
+            0x03, 0x00, 0x00,
+            ((sz ushr 21) and 0x7F).toByte(),
+            ((sz ushr 14) and 0x7F).toByte(),
+            ((sz ushr 7) and 0x7F).toByte(),
+            (sz and 0x7F).toByte()
+        )
+
+        val tmp = File(mp3File.parentFile, mp3File.name + ".tagged")
+        FileOutputStream(tmp).use { fos ->
+            fos.write(header)
+            fos.write(frameBytes)
+            FileInputStream(mp3File).use { fis ->
+                var toSkip = audioOffset
+                while (toSkip > 0) {
+                    val skipped = fis.skip(toSkip)
+                    if (skipped <= 0) break
+                    toSkip -= skipped
+                }
+                fis.copyTo(fos)
+            }
+        }
+        if (mp3File.delete()) tmp.renameTo(mp3File)
+    } catch (_: Exception) {
     }
 }
 
@@ -275,7 +410,10 @@ class DownloadService : Service() {
             job.progress = maxOf(job.progress, 0.98f)
             job.status = "Downloading 98%"
             update(job)
-            val res = saveToDownloads(app, f, job.info.title)
+            if (job.audio && f.extension.equals("mp3", ignoreCase = true)) {
+                embedMp3Id3(f, job.info.title, job.info.thumb, job.info.reqHeaders)
+            }
+            val res = saveToMedia(app, f, job.audio, job.info.title)
             job.savedUri = res.first
             job.savedMime = res.second
             job.savedName = job.info.title

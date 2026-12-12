@@ -296,8 +296,22 @@ class DownloadService : Service() {
         getSystemService(NotificationManager::class.java).notify(NID, notif(job.info.title, text, pct))
     }
 
-    private fun buildRequest(job: Job, dir: File, embedThumb: Boolean): YoutubeDLRequest {
-        val req = YoutubeDLRequest(job.info.webUrl)
+    private fun buildRequest(job: Job, dir: File, safeFallback: Boolean): YoutubeDLRequest {
+        val targetUrl = if (!job.audio && job.info.referer.isNotEmpty() && !job.video?.probeUrl.isNullOrEmpty()) {
+            job.video!!.probeUrl
+        } else if (job.audio && job.info.referer.isNotEmpty() && job.info.bestAudioUrl.isNotEmpty()) {
+            job.info.bestAudioUrl
+        } else {
+            job.info.webUrl
+        }
+        val isYoutube = targetUrl.contains("youtube.com", ignoreCase = true) ||
+            targetUrl.contains("youtu.be", ignoreCase = true)
+
+        val req = YoutubeDLRequest(targetUrl)
+        if (job.info.referer.isNotEmpty()) {
+            req.addOption("--referer", job.info.referer)
+            req.addOption("--user-agent", "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+        }
         req.addOption("--no-playlist")
         req.addOption("--no-mtime")
         req.addOption("--no-check-certificates")
@@ -306,8 +320,18 @@ class DownloadService : Service() {
         req.addOption("--fragment-retries", "5")
         req.addOption("--extractor-retries", "3")
         req.addOption("--windows-filenames")
-        req.addOption("-N", "8")
-        req.addOption("--http-chunk-size", "10M")
+
+        // Only use chunked multi-thread on YouTube; Pinterest/HLS CDNs can return 0-byte files with --http-chunk-size
+        if (!safeFallback && isYoutube) {
+            req.addOption("-N", "8")
+            req.addOption("--http-chunk-size", "10M")
+        } else if (safeFallback) {
+            req.addOption("--downloader", "m3u8:ffmpeg")
+            req.addOption("--hls-prefer-ffmpeg")
+        } else {
+            req.addOption("-N", "4")
+        }
+
         req.addOption("-o", dir.absolutePath + "/%(title).80s [%(id)s].%(ext)s")
         if (job.audio) {
             val o = job.aud
@@ -322,13 +346,18 @@ class DownloadService : Service() {
             req.addOption("--embed-metadata")
         } else {
             val h = job.video?.selHeight ?: 0
-            val sel = if (h <= 0) "bv*+ba/b/bv*"
-            else "bv*[height<=$h][ext=mp4]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/bv*[height<=$h]/bv*+ba/b/bv*"
+            val sel = if (safeFallback) {
+                if (h <= 0) "b/bv*+ba/bv*"
+                else "b[height<=$h][ext=mp4]/b[height<=$h]/bv*[height<=$h]+ba/bv*[height<=$h]/b/bv*"
+            } else {
+                if (h <= 0) "b[ext=mp4][protocol=https]/bv*+ba/b/bv*"
+                else "b[height<=$h][ext=mp4][protocol=https]/bv*[height<=$h][ext=mp4][protocol=https]+ba[ext=m4a]/bv*[height<=$h][ext=mp4]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/bv*[height<=$h]/bv*+ba/b/bv*"
+            }
             req.addOption("-f", sel)
             req.addOption("--merge-output-format", "mp4")
             req.addOption("--remux-video", "mp4")
             req.addOption("--embed-metadata")
-            if (embedThumb) {
+            if (!safeFallback && isYoutube) {
                 req.addOption("--embed-thumbnail")
                 req.addOption("--convert-thumbnails", "jpg")
             }
@@ -349,7 +378,7 @@ class DownloadService : Service() {
                     job.progress = 0.03f
                     job.status = if (attempt == 0) "Starting…" else "Retrying…"
                     update(job)
-                    val req = buildRequest(job, dir, embedThumb = (attempt == 0))
+                    val req = buildRequest(job, dir, safeFallback = (attempt > 0))
 
                     // Single-pass monotonic progress tracker (prevents 0->100% double-fill on video+audio streams)
                     var streamIdx = 0
@@ -400,14 +429,8 @@ class DownloadService : Service() {
                 } catch (e: Exception) {
                     if (job.cancelled || attempt >= 1) throw e
                     attempt++
-                    job.status = "Updating engine…"
+                    job.status = "Retrying…"
                     update(job)
-                    val r: String? = try {
-                        YoutubeDL.getInstance().updateYoutubeDL(app)?.toString()
-                    } catch (x: Exception) {
-                        null
-                    }
-                    if (r == null || r == "ALREADY_UP_TO_DATE") throw e
                 }
             }
             val f = dir.listFiles()

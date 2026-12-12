@@ -44,7 +44,8 @@ data class MediaInfo(
     val videos: List<VideoOpt>,
     val audios: List<AudioOpt>,
     val bestAudioUrl: String = "",
-    val reqHeaders: Map<String, String> = emptyMap()
+    val reqHeaders: Map<String, String> = emptyMap(),
+    val referer: String = ""
 )
 
 private fun js(o: JSONObject, k: String): String {
@@ -290,6 +291,231 @@ suspend fun enrichTrueSizes(mi: MediaInfo): MediaInfo = coroutineScope {
     mi.copy(videos = updatedVideos, audios = updatedAudios)
 }
 
+
+private const val BROWSER_UA =
+    "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+
+private fun resolveUrl(baseUrl: String, raw: String): String? {
+    val clean = raw.trim()
+        .replace("\\/", "/")
+        .replace("\\u0026", "&")
+        .replace("&amp;", "&")
+        .trim('"', '\'', ' ')
+    if (clean.isEmpty() || clean.startsWith("data:") || clean.startsWith("blob:") || clean.startsWith("javascript:")) return null
+    return try {
+        URL(URL(baseUrl), clean).toString()
+    } catch (_: Exception) {
+        if (clean.startsWith("http://") || clean.startsWith("https://")) clean else null
+    }
+}
+
+private fun isVideoUrl(u: String): Boolean =
+    Regex("\\.(mp4|m3u8|mpd|webm|mov|m4v)(\\?|#|$)", RegexOption.IGNORE_CASE).containsMatchIn(u)
+
+private fun isAudioUrl(u: String): Boolean =
+    Regex("\\.(mp3|m4a|aac|ogg|opus|wav|flac)(\\?|#|$)", RegexOption.IGNORE_CASE).containsMatchIn(u)
+
+private fun decodeHtmlTitle(raw: String): String =
+    raw.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+// Universal fallback sniffer: extracts direct video/audio/HLS streams or embedded players from ANY webpage
+fun sniffWebpageMedia(pageUrl: String): MediaInfo? {
+    val headers = mapOf("User-Agent" to BROWSER_UA, "Referer" to pageUrl)
+    val host = try { URL(pageUrl).host.removePrefix("www.").removePrefix("m.") } catch (_: Exception) { "Web" }
+
+    // 1. Direct media URL pasted directly
+    if (isVideoUrl(pageUrl) || isAudioUrl(pageUrl)) {
+        val audioOnly = isAudioUrl(pageUrl)
+        val rawName = try {
+            URL(pageUrl).path.substringAfterLast('/').substringBeforeLast('.').replace(Regex("[_-]+"), " ").trim()
+        } catch (_: Exception) { "" }.ifEmpty { host }
+        val videos = if (audioOnly) emptyList() else listOf(VideoOpt(0, "Best", "Direct", 0L, pageUrl, false))
+        val audios = listOf(
+            AudioOpt(0, "Best MP3", "Direct MP3", 0L),
+            AudioOpt(320, "MP3 320k", "Converted", 0L),
+            AudioOpt(192, "MP3 192k", "Converted", 0L),
+            AudioOpt(128, "MP3 128k", "Converted", 0L)
+        )
+        return MediaInfo(
+            webUrl = pageUrl,
+            title = rawName,
+            uploader = host,
+            thumb = null,
+            duration = 0,
+            site = host,
+            videos = videos,
+            audios = audios,
+            bestAudioUrl = if (audioOnly) pageUrl else "",
+            reqHeaders = headers,
+            referer = pageUrl
+        )
+    }
+
+    // 2. Fetch webpage HTML (max 1.5 MB)
+    var conn: HttpURLConnection? = null
+    val html = try {
+        conn = (URL(pageUrl).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 10000
+            readTimeout = 12000
+            setRequestProperty("User-Agent", BROWSER_UA)
+            setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+        }
+        if (conn.responseCode !in 200..399) return null
+        val ct = conn.contentType.orEmpty().lowercase()
+        if (ct.startsWith("video/") || ct.startsWith("audio/")) {
+            val isAud = ct.startsWith("audio/")
+            return MediaInfo(
+                webUrl = conn.url.toString(),
+                title = host,
+                uploader = host,
+                thumb = null,
+                duration = 0,
+                site = host,
+                videos = if (isAud) emptyList() else listOf(VideoOpt(0, "Best", "Direct", conn.contentLengthLong.coerceAtLeast(0L), conn.url.toString(), false)),
+                audios = listOf(AudioOpt(0, "Best MP3", "Direct MP3", if (isAud) conn.contentLengthLong.coerceAtLeast(0L) else 0L), AudioOpt(192, "MP3 192k", "Converted", 0L)),
+                bestAudioUrl = if (isAud) conn.url.toString() else "",
+                reqHeaders = headers,
+                referer = pageUrl
+            )
+        }
+        conn.inputStream.bufferedReader().use { r ->
+            val buf = CharArray(8192)
+            val sb = StringBuilder()
+            var total = 0
+            while (total < 1_500_000) {
+                val n = r.read(buf)
+                if (n <= 0) break
+                sb.append(buf, 0, n)
+                total += n
+            }
+            sb.toString()
+        }
+    } catch (_: Exception) {
+        return null
+    } finally {
+        conn?.disconnect()
+    }
+
+    // 3. Extract title & thumbnail
+    val ogTitle = Regex("""<meta[^>]+(?:property|name)=["'](?:og:title|twitter:title)["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        .find(html)?.groupValues?.getOrNull(1)
+        ?: Regex("""<title[^>]*>([^<]+)</title>""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.getOrNull(1)
+        ?: host
+    val title = decodeHtmlTitle(ogTitle).ifEmpty { host }
+
+    val thumbRaw = Regex("""<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        .find(html)?.groupValues?.getOrNull(1)
+    val thumb = thumbRaw?.let { resolveUrl(pageUrl, it) }
+
+    // 4. Check for embedded known video iframes (YouTube, Vimeo, Dailymotion, Streamable, etc.)
+    val iframeRegex = Regex("""<iframe[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    for (m in iframeRegex.findAll(html)) {
+        val srcUrl = resolveUrl(pageUrl, m.groupValues[1]) ?: continue
+        if (Regex("(youtube\\.com|youtu\\.be|vimeo\\.com|dailymotion\\.com|streamable\\.com|rumble\\.com|tiktok\\.com|instagram\\.com)", RegexOption.IGNORE_CASE).containsMatchIn(srcUrl)) {
+            try {
+                val req = YoutubeDLRequest(srcUrl)
+                req.addOption("-J")
+                req.addOption("--no-playlist")
+                req.addOption("--no-warnings")
+                req.addOption("--no-check-certificates")
+                req.addOption("--geo-bypass")
+                req.addOption("--referer", pageUrl)
+                req.addOption("--socket-timeout", "20")
+                val resp = YoutubeDL.getInstance().execute(req)
+                val parsed = parseInfo(resp.out, srcUrl)
+                return parsed.copy(referer = pageUrl)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    // 5. Sniff meta tags, <video>/<audio>/<source> tags, JSON-LD contentUrl, and raw media URLs in JS/HTML
+    val foundVideos = LinkedHashSet<String>()
+    val foundAudios = LinkedHashSet<String>()
+
+    fun addCandidate(raw: String, forceVideo: Boolean = false, forceAudio: Boolean = false) {
+        val u = resolveUrl(pageUrl, raw) ?: return
+        val low = u.lowercase()
+        if (low.contains("doubleclick") || low.contains("googlesyndication") || low.contains("analytics")) return
+        when {
+            forceAudio || isAudioUrl(u) -> foundAudios.add(u)
+            forceVideo || isVideoUrl(u) -> foundVideos.add(u)
+        }
+    }
+
+    val metaVidRegex = Regex("""<meta[^>]+(?:property|name)=["'](?:og:video(?::secure_url|:url)?|twitter:player:stream)["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    metaVidRegex.findAll(html).forEach { addCandidate(it.groupValues[1], forceVideo = true) }
+
+    val metaAudRegex = Regex("""<meta[^>]+(?:property|name)=["']og:audio(?::secure_url|:url)?["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    metaAudRegex.findAll(html).forEach { addCandidate(it.groupValues[1], forceAudio = true) }
+
+    val tagSrcRegex = Regex("""<(video|audio|source)[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    tagSrcRegex.findAll(html).forEach {
+        val tag = it.groupValues[1].lowercase()
+        addCandidate(it.groupValues[2], forceVideo = (tag == "video"), forceAudio = (tag == "audio"))
+    }
+
+    val jsonUrlRegex = Regex("\"(?:contentUrl|video_url|videoUrl|stream_url|streamUrl|audio_url|audioUrl|mp4|hls|src)\"\\s*:\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+    jsonUrlRegex.findAll(html).forEach { addCandidate(it.groupValues[1]) }
+
+    val unescaped = html.replace("\\/", "/").replace("\\u0026", "&")
+    val directMediaRegex = Regex("""https?://[^\s"'<>\\]+?\.(?:mp4|m3u8|mpd|webm|mov|mp3|m4a|aac|ogg|wav)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
+    directMediaRegex.findAll(unescaped).forEach { addCandidate(it.value) }
+
+    if (foundVideos.isEmpty() && foundAudios.isEmpty()) return null
+
+    // Prioritize direct MP4 over HLS/M3U8 for cleaner downloads
+    val orderedVideos = foundVideos.sortedBy {
+        when {
+            it.contains(".mp4", ignoreCase = true) -> 0
+            it.contains(".m3u8", ignoreCase = true) -> 1
+            else -> 2
+        }
+    }
+    val orderedAudios = foundAudios.toList()
+    val primaryUrl = orderedVideos.firstOrNull() ?: orderedAudios.first()
+
+    val videoOpts = orderedVideos.take(4).mapIndexed { idx, u ->
+        val kind = when {
+            u.contains(".m3u8", ignoreCase = true) -> "HLS Stream"
+            u.contains(".mpd", ignoreCase = true) -> "DASH Stream"
+            u.contains(".webm", ignoreCase = true) -> "WebM"
+            else -> "MP4"
+        }
+        val lbl = if (idx == 0) "Best" else "Source ${idx + 1}"
+        VideoOpt(0, lbl, kind, 0L, u, false)
+    }
+
+    val audioOpts = listOf(
+        AudioOpt(0, "Best MP3", "Extracted MP3", 0L),
+        AudioOpt(320, "MP3 320k", "Converted", 0L),
+        AudioOpt(192, "MP3 192k", "Converted", 0L),
+        AudioOpt(128, "MP3 128k", "Converted", 0L)
+    )
+
+    return MediaInfo(
+        webUrl = primaryUrl,
+        title = title,
+        uploader = host,
+        thumb = thumb,
+        duration = 0,
+        site = host,
+        videos = videoOpts,
+        audios = audioOpts,
+        bestAudioUrl = orderedAudios.firstOrNull().orEmpty(),
+        reqHeaders = headers,
+        referer = pageUrl
+    )
+}
+
 fun sanitizeFilename(name: String): String =
     name.replace(Regex("[\\\\/:*?\"<>|\\r\\n]+"), " ")
         .replace(Regex("\\s+"), " ")
@@ -479,8 +705,12 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 req.addOption("--geo-bypass")
                 req.addOption("--extractor-retries", "3")
                 req.addOption("--socket-timeout", "25")
-                val resp = YoutubeDL.getInstance().execute(req)
-                val parsed = parseInfo(resp.out, link)
+                val parsed = try {
+                    val resp = YoutubeDL.getInstance().execute(req)
+                    parseInfo(resp.out, link)
+                } catch (ytErr: Exception) {
+                    sniffWebpageMedia(link) ?: throw ytErr
+                }
                 val mi = enrichTrueSizes(parsed)
                 tab = if (mi.videos.isEmpty()) 1 else 0
                 info = mi

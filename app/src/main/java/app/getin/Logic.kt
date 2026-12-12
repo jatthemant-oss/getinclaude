@@ -19,6 +19,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+private const val KEY_ENGINE_TS = "engine_ts"
+private const val ENGINE_TTL_MS = 12L * 60L * 60L * 1000L
+
 enum class Phase { IDLE, LOADING, READY, ERROR }
 
 data class VideoOpt(val selHeight: Int, val label: String, val tag: String, val size: Long)
@@ -183,10 +186,16 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 engineMsg = "Engine error: ${e.message}"
                 return@launch
             }
-            engineMsg = "Updating engine…"
-            try {
-                YoutubeDL.getInstance().updateYoutubeDL(app)
-            } catch (e: Exception) {
+            val sp = app.getSharedPreferences("getin", Context.MODE_PRIVATE)
+            val last = sp.getLong(KEY_ENGINE_TS, 0L)
+            val fresh = System.currentTimeMillis() - last < ENGINE_TTL_MS
+            if (!fresh) {
+                engineMsg = "Updating engine…"
+                try {
+                    YoutubeDL.getInstance().updateYoutubeDL(app)
+                    sp.edit().putLong(KEY_ENGINE_TS, System.currentTimeMillis()).apply()
+                } catch (e: Exception) {
+                }
             }
             engineReady = true
             engineMsg = ""
@@ -206,6 +215,10 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 YoutubeDL.getInstance().updateYoutubeDL(app)?.toString()
             } catch (e: Exception) {
                 "FAIL"
+            }
+            if (r != "FAIL") {
+                app.getSharedPreferences("getin", Context.MODE_PRIVATE).edit()
+                    .putLong(KEY_ENGINE_TS, System.currentTimeMillis()).apply()
             }
             engineMsg = when (r) {
                 "ALREADY_UP_TO_DATE" -> "Engine already latest ✓"
@@ -252,6 +265,10 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 req.addOption("-J")
                 req.addOption("--no-playlist")
                 req.addOption("--no-warnings")
+                req.addOption("--socket-timeout", "8")
+                req.addOption("--retries", "1")
+                req.addOption("--extractor-retries", "1")
+                req.addOption("--retry-sleep", "1")
                 val resp = YoutubeDL.getInstance().execute(req)
                 val mi = parseInfo(resp.out, link)
                 selVideo = 0

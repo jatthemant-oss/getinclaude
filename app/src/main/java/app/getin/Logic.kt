@@ -3,6 +3,8 @@ package app.getin
 import android.app.Application
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -520,7 +522,21 @@ fun sanitizeFilename(name: String): String =
     name.replace(Regex("[\\\\/:*?\"<>|\\r\\n]+"), " ")
         .replace(Regex("\\s+"), " ")
         .trim()
+        .trimStart('.', ' ')
+        .trimEnd('.', ' ')
         .take(100)
+
+private fun extractDurationMs(f: File): Long {
+    val mmr = MediaMetadataRetriever()
+    return try {
+        mmr.setDataSource(f.absolutePath)
+        mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+    } catch (_: Exception) {
+        0L
+    } finally {
+        try { mmr.release() } catch (_: Exception) { }
+    }
+}
 
 fun saveToMedia(
     ctx: Context,
@@ -539,7 +555,8 @@ fun saveToMedia(
             ?: if (isAudio) "audio/mpeg" else "video/mp4"
     }
     val cleanTitle = customTitle?.let { sanitizeFilename(it) }.orEmpty()
-    val displayName = if (cleanTitle.isNotEmpty()) "$cleanTitle.$ext" else f.name
+        .ifEmpty { "GetIn_${System.currentTimeMillis() / 1000L}" }
+    val displayName = "$cleanTitle.$ext"
     val targetUri = if (isAudio) {
         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     } else {
@@ -550,19 +567,26 @@ fun saveToMedia(
     } else {
         Environment.DIRECTORY_MOVIES + "/GetIn"
     }
+    val nowSec = System.currentTimeMillis() / 1000L
+    val durMs = extractDurationMs(f)
+    val cleanArtist = artist?.trim().orEmpty().ifEmpty { "GetIn" }
+
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
         put(MediaStore.MediaColumns.MIME_TYPE, mime)
         put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+        put(MediaStore.MediaColumns.DATE_ADDED, nowSec)
+        put(MediaStore.MediaColumns.DATE_MODIFIED, nowSec)
+        if (f.length() > 0L) put(MediaStore.MediaColumns.SIZE, f.length())
+        if (durMs > 0L) put(MediaStore.MediaColumns.DURATION, durMs)
         put(MediaStore.MediaColumns.IS_PENDING, 1)
         if (isAudio) {
             put(MediaStore.Audio.Media.IS_MUSIC, 1)
-            if (cleanTitle.isNotEmpty()) put(MediaStore.Audio.Media.TITLE, cleanTitle)
-            val cleanArtist = artist?.trim().orEmpty()
-            if (cleanArtist.isNotEmpty()) put(MediaStore.Audio.Media.ARTIST, cleanArtist)
+            put(MediaStore.Audio.Media.TITLE, cleanTitle)
+            put(MediaStore.Audio.Media.ARTIST, cleanArtist)
             put(MediaStore.Audio.Media.ALBUM, "GetIn")
         } else {
-            if (cleanTitle.isNotEmpty()) put(MediaStore.Video.Media.TITLE, cleanTitle)
+            put(MediaStore.Video.Media.TITLE, cleanTitle)
         }
     }
     val uri = ctx.contentResolver.insert(targetUri, values)
@@ -571,10 +595,39 @@ fun saveToMedia(
         ctx.contentResolver.openOutputStream(uri)?.use { out ->
             f.inputStream().use { it.copyTo(out) }
         }
+        val finalSec = System.currentTimeMillis() / 1000L
         val doneValues = ContentValues().apply {
             put(MediaStore.MediaColumns.IS_PENDING, 0)
+            put(MediaStore.MediaColumns.DATE_ADDED, finalSec)
+            put(MediaStore.MediaColumns.DATE_MODIFIED, finalSec)
+            if (durMs > 0L) put(MediaStore.MediaColumns.DURATION, durMs)
+            if (isAudio) {
+                put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                put(MediaStore.Audio.Media.TITLE, cleanTitle)
+                put(MediaStore.Audio.Media.ARTIST, cleanArtist)
+                put(MediaStore.Audio.Media.ALBUM, "GetIn")
+            }
         }
         ctx.contentResolver.update(uri, doneValues, null, null)
+
+        // Force-scan physical path so OEM Music Players immediately show it in Recently Added
+        var realPath: String? = null
+        try {
+            ctx.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) realPath = c.getString(0)
+            }
+        } catch (_: Exception) { }
+        if (!realPath.isNullOrBlank()) {
+            try {
+                MediaScannerConnection.scanFile(ctx, arrayOf(realPath), arrayOf(mime), null)
+            } catch (_: Exception) { }
+        }
     } catch (e: Exception) {
         ctx.contentResolver.delete(uri, null, null)
         throw e

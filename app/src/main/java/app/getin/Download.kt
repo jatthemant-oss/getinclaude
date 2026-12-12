@@ -145,11 +145,14 @@ private fun id3Frame(id: String, payload: ByteArray): ByteArray {
 // Guarantees 100% cover art & edited title in every MP3 (Instagram Reels, YouTube, etc.)
 private fun id3Utf16Frame(id: String, text: String): ByteArray {
     val tBytes = text.toByteArray(Charsets.UTF_16LE)
-    val payload = ByteArray(3 + tBytes.size)
+    val payload = ByteArray(3 + tBytes.size + 2)
     payload[0] = 0x01
     payload[1] = 0xFF.toByte()
     payload[2] = 0xFE.toByte()
     System.arraycopy(tBytes, 0, payload, 3, tBytes.size)
+    // Null terminator (UTF-16LE) for strict ID3v2.3 compatibility across OEM music players
+    payload[3 + tBytes.size] = 0x00
+    payload[3 + tBytes.size + 1] = 0x00
     return id3Frame(id, payload)
 }
 
@@ -162,8 +165,8 @@ private fun embedMp3Id3(mp3File: File, title: String, artist: String, thumbUrl: 
         // TIT2 (edited title), TPE1 (artist), TALB (album) in UTF-16LE with BOM
         val cleanTitle = title.trim()
         if (cleanTitle.isNotEmpty()) frames.write(id3Utf16Frame("TIT2", cleanTitle))
-        val cleanArtist = artist.trim()
-        if (cleanArtist.isNotEmpty()) frames.write(id3Utf16Frame("TPE1", cleanArtist))
+        val cleanArtist = artist.trim().ifEmpty { "GetIn" }
+        frames.write(id3Utf16Frame("TPE1", cleanArtist))
         frames.write(id3Utf16Frame("TALB", "GetIn"))
 
         // APIC frame (Front Cover JPEG)
@@ -339,7 +342,7 @@ class DownloadService : Service() {
             req.addOption("-x")
             req.addOption("--audio-format", "mp3")
             if (o == null || o.kbps == 0) {
-                req.addOption("--audio-quality", "0")
+                req.addOption("--audio-quality", "320K")
             } else {
                 req.addOption("--audio-quality", "${o.kbps}K")
             }

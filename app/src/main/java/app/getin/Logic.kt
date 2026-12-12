@@ -19,9 +19,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-private const val KEY_ENGINE_TS = "engine_ts"
-private const val ENGINE_TTL_MS = 12L * 60L * 60L * 1000L
-
 enum class Phase { IDLE, LOADING, READY, ERROR }
 
 data class VideoOpt(val selHeight: Int, val label: String, val tag: String, val size: Long)
@@ -176,7 +173,8 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     var engineMsg by mutableStateOf("Preparing engine…")
     private var updating = false
     private var autoStart = false
-    private var lastAuto = ""
+    private val prefs = app.getSharedPreferences("getin", Context.MODE_PRIVATE)
+    private var lastClip: String = prefs.getString("last_clip", "") ?: ""
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -186,14 +184,12 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 engineMsg = "Engine error: ${e.message}"
                 return@launch
             }
-            val sp = app.getSharedPreferences("getin", Context.MODE_PRIVATE)
-            val last = sp.getLong(KEY_ENGINE_TS, 0L)
-            val fresh = System.currentTimeMillis() - last < ENGINE_TTL_MS
-            if (!fresh) {
+            val now = System.currentTimeMillis()
+            if (now - prefs.getLong("upd", 0L) > 12 * 3600 * 1000L) {
                 engineMsg = "Updating engine…"
                 try {
                     YoutubeDL.getInstance().updateYoutubeDL(app)
-                    sp.edit().putLong(KEY_ENGINE_TS, System.currentTimeMillis()).apply()
+                    prefs.edit().putLong("upd", now).apply()
                 } catch (e: Exception) {
                 }
             }
@@ -216,10 +212,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 "FAIL"
             }
-            if (r != "FAIL") {
-                app.getSharedPreferences("getin", Context.MODE_PRIVATE).edit()
-                    .putLong(KEY_ENGINE_TS, System.currentTimeMillis()).apply()
-            }
+            if (r != "FAIL") prefs.edit().putLong("upd", System.currentTimeMillis()).apply()
             engineMsg = when (r) {
                 "ALREADY_UP_TO_DATE" -> "Engine already latest ✓"
                 "DONE" -> "Engine updated ✓"
@@ -230,20 +223,17 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun autoFromClipboard(raw: String?) {
-        val link = extractUrl(raw ?: "") ?: return
-        if (link == lastAuto) return
-        lastAuto = link
-        if (phase == Phase.LOADING) return
-        if (info != null && url.isNotBlank()) return
-        url = link
-        info = null
-        phase = Phase.IDLE
-        if (engineReady) analyze() else autoStart = true
+    fun onClipboard(text: String) {
+        val link = extractUrl(text) ?: return
+        if (link == lastClip || phase == Phase.LOADING) return
+        receiveShared(link)
     }
 
     fun receiveShared(text: String) {
-        lastAuto = extractUrl(text) ?: ""
+        extractUrl(text)?.let {
+            lastClip = it
+            prefs.edit().putString("last_clip", it).apply()
+        }
         url = text
         info = null
         phase = Phase.IDLE
@@ -265,10 +255,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 req.addOption("-J")
                 req.addOption("--no-playlist")
                 req.addOption("--no-warnings")
-                req.addOption("--socket-timeout", "8")
-                req.addOption("--retries", "1")
-                req.addOption("--extractor-retries", "1")
-                req.addOption("--retry-sleep", "1")
+                req.addOption("--socket-timeout", "15")
                 val resp = YoutubeDL.getInstance().execute(req)
                 val mi = parseInfo(resp.out, link)
                 selVideo = 0

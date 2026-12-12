@@ -160,7 +160,7 @@ class DownloadService : Service() {
         val req = YoutubeDLRequest(job.info.webUrl)
         req.addOption("--no-playlist")
         req.addOption("--no-mtime")
-        req.addOption("--concurrent-fragments", "8")
+        req.addOption("-N", "8")
         req.addOption("--http-chunk-size", "10M")
         req.addOption("-o", dir.absolutePath + "/%(title).80s [%(id)s].%(ext)s")
         if (job.audio) {

@@ -1,5 +1,6 @@
 package app.getin
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -18,6 +19,20 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        try {
+            val cm = getSystemService(ClipboardManager::class.java)
+            val clip = cm.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                val t = clip.getItemAt(0).coerceToText(this)?.toString()
+                if (!t.isNullOrBlank()) vm.onClipboard(t)
+            }
+        } catch (e: Exception) {
+        }
     }
 
     private fun handle(i: Intent?) {

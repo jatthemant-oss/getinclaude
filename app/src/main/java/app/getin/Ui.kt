@@ -9,15 +9,13 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -28,27 +26,34 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 
-private val Bg = Color(0xFF090B09)
-private val Surf = Color(0xFF121512)
-private val SurfRaised = Color(0xFF191D19)
-private val Line = Color(0xFF282D28)
-private val Dim = Color(0xFF969D96)
-private val Wht = Color(0xFFF5F7F2)
-private val Accent = Color(0xFFC7F36B)
-private val AccentSoft = Color(0xFF29351B)
-private val Err = Color(0xFFFF8178)
+// #04 Pure White iOS Palette
+private val Bg = Color(0xFFFFFFFF)
+private val Surf1 = Color(0xFFF1F5F9)
+private val Surf2 = Color(0xFFE2E8F0)
+private val Line = Color(0xFFEEF2F6)
+private val Ink = Color(0xFF0F172A)
+private val Dim = Color(0xFF64748B)
+private val Accent = Color(0xFF007AFF)
+private val AccentSoft = Color(0x1F007AFF)
+private val Ok = Color(0xFF16A34A)
+private val Err = Color(0xFFDC2626)
+private val ErrSoft = Color(0xFFFEE2E2)
 
 fun openUri(ctx: Context, uri: Uri, mime: String) {
     try {
@@ -64,185 +69,574 @@ fun openUri(ctx: Context, uri: Uri, mime: String) {
 @Composable
 fun GetInApp(vm: MainVM) {
     MaterialTheme(
-        colorScheme = darkColorScheme(
+        colorScheme = lightColorScheme(
             primary = Accent,
             onPrimary = Bg,
             background = Bg,
-            surface = Surf,
-            onSurface = Wht
+            surface = Bg,
+            onSurface = Ink
         )
     ) {
-        Screen(vm)
+        PureWhiteScreen(vm)
     }
 }
 
 @Composable
-fun PillButton(text: String, enabled: Boolean = true, filled: Boolean = true, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shape = shape,
-        contentPadding = PaddingValues(horizontal = 20.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (filled) Accent else Surf,
-            contentColor = if (filled) Bg else Wht,
-            disabledContainerColor = if (filled) Color(0xFF30382A) else Surf,
-            disabledContentColor = Dim
-        ),
+private fun SegmentedTopBar(vm: MainVM, activeCount: Int, totalCount: Int) {
+    val isReady = vm.phase == Phase.READY
+    val savedLabel = if (activeCount > 0) "Saved ($activeCount↓)" else "Saved ($totalCount)"
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(60.dp)
-            .then(if (!filled) Modifier.border(1.dp, Line, shape) else Modifier)
+            .padding(horizontal = 18.dp, vertical = 10.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Surf1)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        SegTabItem(
+            label = if (isReady) "Ready" else "Now",
+            showDot = isReady,
+            selected = vm.viewTab == 0,
+            modifier = Modifier.weight(1f),
+            onClick = { vm.viewTab = 0 }
+        )
+        SegTabItem(
+            label = savedLabel,
+            showDot = false,
+            selected = vm.viewTab == 1,
+            modifier = Modifier.weight(1f),
+            onClick = { vm.viewTab = 1 }
+        )
+    }
+}
+
+@Composable
+private fun SegTabItem(
+    label: String,
+    showDot: Boolean,
+    selected: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .then(
+                if (selected) Modifier.shadow(1.5.dp, RoundedCornerShape(50), clip = false)
+                else Modifier
+            )
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Bg else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (enabled && !text.startsWith("Detecting")) {
-                Spacer(Modifier.width(10.dp))
-                Text("↗", fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            if (showDot) {
+                Box(Modifier.size(6.dp).background(Accent, CircleShape))
             }
+            Text(
+                text = label,
+                color = if (selected) Ink else Dim,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
         }
     }
 }
 
 @Composable
-fun OptionRow(title: String, sub: String, trailing: String, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(bottom = 10.dp)
-            .clip(shape)
-            .background(if (selected) AccentSoft.copy(alpha = 0.48f) else Surf)
-            .border(1.dp, if (selected) Accent.copy(alpha = 0.8f) else Line, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 15.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Wht, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            if (sub.isNotEmpty()) {
-                Spacer(Modifier.height(3.dp))
-                Text(sub, color = if (selected) Accent.copy(alpha = 0.86f) else Dim, fontSize = 12.sp)
-            }
-        }
-        if (trailing.isNotEmpty()) {
-            Text(trailing, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(end = 12.dp))
-        }
-        Box(
-            Modifier
-                .size(22.dp)
-                .border(1.5.dp, if (selected) Accent else Color(0xFF51584F), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            if (selected) {
-                Box(Modifier.size(10.dp).background(Accent, CircleShape))
-            }
-        }
-    }
-}
-
-@Composable
-fun TabPill(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(
-        modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) Accent else Color.Transparent)
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Accent else Surf1)
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(horizontal = 13.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text,
+            text = text,
             color = if (selected) Bg else Dim,
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.sp
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
         )
     }
 }
 
 @Composable
-fun JobCard(j: Job, ctx: Context) {
-    val shape = RoundedCornerShape(18.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(bottom = 10.dp)
-            .clip(shape)
-            .background(Surf)
-            .border(1.dp, Line, shape)
-            .padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 14.dp)
+private fun ActionPill(text: String, bg: Color, fg: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(text = text, color = fg, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun NowView(vm: MainVM, ctx: Context) {
+    val clip = LocalClipboardManager.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+    ) {
+        when (vm.phase) {
+            Phase.LOADING -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 42.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Accent,
+                        trackColor = Surf2
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Reading link…",
+                        color = Dim,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            Phase.READY -> {
+                val info = vm.info
+                if (info != null) {
+                    val audioOnly = info.videos.isEmpty()
+                    val isAudio = audioOnly || vm.tab == 1
+
+                    // Compact media header row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Surf1)
+                        ) {
+                            if (info.thumb != null) {
+                                AsyncImage(
+                                    model = info.thumb,
+                                    contentDescription = "Thumbnail",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = info.title,
+                                color = Ink,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val durStr = fmtDur(info.duration)
+                            val sub = listOf(info.site, durStr).filter { it.isNotEmpty() }.joinToString(" · ")
+                            if (sub.isNotEmpty()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = sub,
+                                    color = Dim,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Surf1)
+                                .clickable { vm.dismiss() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("×", color = Dim, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    HorizontalDivider(color = Line, thickness = 1.dp)
+
+                    // Video / Audio MP3 pill toggle
+                    if (!audioOnly) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterPill("Video", !isAudio) { vm.tab = 0 }
+                            Spacer(Modifier.width(7.dp))
+                            FilterPill("Audio MP3", isAudio) { vm.tab = 1 }
+                            Spacer(Modifier.weight(1f))
+                            Text("Tap to download", color = Dim, fontSize = 11.sp)
+                        }
+                    } else {
+                        Spacer(Modifier.height(8.dp))
+                    }
+
+                    // 1-Tap Quality Rows
+                    if (!isAudio) {
+                        info.videos.forEachIndexed { idx, v ->
+                            QualityTapRow(
+                                label = v.label,
+                                sub = v.tag,
+                                trailing = if (v.size > 0L) "${fmtSize(v.size)} ↓" else "↓",
+                                onClick = {
+                                    vm.enqueueDirect(audio = false, index = idx)
+                                    Toast.makeText(ctx, "Downloading ${v.label}", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                    } else {
+                        info.audios.forEachIndexed { idx, a ->
+                            QualityTapRow(
+                                label = a.label,
+                                sub = a.sub,
+                                trailing = "↓",
+                                onClick = {
+                                    vm.enqueueDirect(audio = true, index = idx)
+                                    Toast.makeText(ctx, "Downloading ${a.label}", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Phase.IDLE, Phase.ERROR -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 54.dp, bottom = 24.dp, start = 12.dp, end = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = if (!vm.engineReady) "Starting engine…" else "No link copied",
+                        color = Ink,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.3).sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Copy any YouTube or Reel link and open GetIn — it loads automatically.",
+                        color = Dim,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(18.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (vm.engineReady) Accent else Surf2)
+                            .clickable(enabled = vm.engineReady) {
+                                val clipText = clip.getText()?.text
+                                val found = clipText?.let { extractUrl(it) }
+                                if (found != null && !vm.pasteOpen) {
+                                    vm.receiveShared(found)
+                                } else {
+                                    vm.pasteOpen = !vm.pasteOpen
+                                }
+                            }
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = "+ Paste Link",
+                            color = if (vm.engineReady) Bg else Dim,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    // Optional slim inline paste bar (only if user taps + Paste Link when clipboard is empty)
+                    if (vm.pasteOpen) {
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(50))
+                                .background(Surf1)
+                                .padding(start = 16.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.weight(1f)) {
+                                if (vm.url.isEmpty()) {
+                                    Text("Paste URL…", color = Dim, fontSize = 12.5.sp)
+                                }
+                                BasicTextField(
+                                    value = vm.url,
+                                    onValueChange = { vm.url = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = Ink, fontSize = 12.5.sp),
+                                    cursorBrush = SolidColor(Accent),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                    keyboardActions = KeyboardActions(onGo = { if (vm.engineReady) vm.analyze() }),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Accent)
+                                    .clickable(enabled = vm.engineReady && vm.url.isNotBlank()) { vm.analyze() }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text("Grab", color = Bg, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    if (vm.phase == Phase.ERROR && vm.error.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(ErrSoft)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(vm.error, color = Err, fontSize = 12.sp, lineHeight = 17.sp)
+                        }
+                    }
+
+                    if (vm.engineMsg.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(vm.engineMsg, color = Dim, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QualityTapRow(label: String, sub: String, trailing: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 13.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                color = Ink,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (sub.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = sub,
+                    color = Dim,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            Text(
+                text = trailing,
+                color = Accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+        HorizontalDivider(color = Line, thickness = 1.dp)
+    }
+}
+
+@Composable
+private fun SavedView(vm: MainVM, ctx: Context) {
+    val allJobs = Queue.jobs.toList()
+    val filtered = when (vm.savedFilter) {
+        1 -> allJobs.filter { !it.audio }
+        2 -> allJobs.filter { it.audio }
+        else -> allJobs
+    }
+    val hasFinished = allJobs.any { it.state != JobState.QUEUED && it.state != JobState.RUNNING }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+    ) {
+        // Filter row + Clear button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterPill("All", vm.savedFilter == 0) { vm.savedFilter = 0 }
+            Spacer(Modifier.width(6.dp))
+            FilterPill("Video", vm.savedFilter == 1) { vm.savedFilter = 1 }
+            Spacer(Modifier.width(6.dp))
+            FilterPill("MP3", vm.savedFilter == 2) { vm.savedFilter = 2 }
+            Spacer(Modifier.weight(1f))
+            if (hasFinished) {
+                Text(
+                    text = "Clear",
+                    color = Accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable { Queue.clearFinished() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 44.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("No files here.", color = Dim, fontSize = 12.5.sp)
+            }
+        } else {
+            filtered.forEach { job ->
+                key(job.id) {
+                    SavedJobRow(job, ctx)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedJobRow(j: Job, ctx: Context) {
+    val statusColor = when (j.state) {
+        JobState.DONE -> Ok
+        JobState.FAILED, JobState.CANCELLED -> Err
+        else -> Dim
+    }
+    val statusText = when (j.state) {
+        JobState.QUEUED -> "Queued"
+        JobState.RUNNING -> j.status
+        JobState.DONE -> "Saved"
+        JobState.FAILED -> "Failed"
+        JobState.CANCELLED -> "Cancelled"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 11.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    j.info.title,
-                    color = Wht,
-                    fontSize = 14.sp,
+                    text = j.info.title,
+                    color = Ink,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(4.dp))
-                val stateLabel = when (j.state) {
-                    JobState.QUEUED -> "Waiting in queue"
-                    JobState.RUNNING -> j.status
-                    JobState.DONE -> "Saved to Downloads  ✓"
-                    JobState.FAILED -> "Download failed"
-                    JobState.CANCELLED -> "Cancelled"
-                }
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    "${j.label}  ·  $stateLabel",
-                    color = if (j.state == JobState.FAILED) Err else Dim,
+                    text = "${j.label} · $statusText",
+                    color = statusColor,
                     fontSize = 11.sp,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            when (j.state) {
-                JobState.QUEUED, JobState.RUNNING ->
-                    TextButton(onClick = { Queue.cancel(j) }) {
-                        Text("Cancel", color = Dim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                when (j.state) {
+                    JobState.QUEUED, JobState.RUNNING -> {
+                        ActionPill("Cancel", ErrSoft, Err) { Queue.cancel(j) }
                     }
-                JobState.DONE -> {
-                    TextButton(onClick = { j.savedUri?.let { openUri(ctx, it, j.savedMime) } }) {
-                        Text("Open", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    JobState.DONE -> {
+                        ActionPill("Open", AccentSoft, Accent) {
+                            j.savedUri?.let { openUri(ctx, it, j.savedMime) }
+                        }
+                        ActionPill("Remove", Surf1, Dim) { Queue.remove(j) }
                     }
-                    TextButton(onClick = { Queue.remove(j) }) { Text("×", color = Dim, fontSize = 20.sp) }
+                    else -> {
+                        ActionPill("Remove", Surf1, Dim) { Queue.remove(j) }
+                    }
                 }
-                else -> TextButton(onClick = { Queue.remove(j) }) { Text("×", color = Dim, fontSize = 20.sp) }
             }
         }
+
         if (j.state == JobState.RUNNING) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
                 progress = { j.progress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = 8.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(4.dp)),
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(50)),
                 color = Accent,
-                trackColor = Line
+                trackColor = Surf2
             )
         }
-        if (j.state == JobState.FAILED) {
-            Spacer(Modifier.height(7.dp))
-            Text(j.error, color = Err.copy(alpha = 0.85f), fontSize = 11.sp, modifier = Modifier.padding(end = 8.dp))
+
+        if (j.state == JobState.FAILED && j.error.isNotEmpty()) {
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = j.error,
+                color = Err,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+
+        Spacer(Modifier.height(11.dp))
+        HorizontalDivider(color = Line, thickness = 1.dp)
     }
 }
 
 @Composable
-fun Screen(vm: MainVM) {
+fun PureWhiteScreen(vm: MainVM) {
     val ctx = LocalContext.current
-    val clip = LocalClipboardManager.current
-    val busy = vm.phase == Phase.LOADING
-
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -250,263 +644,52 @@ fun Screen(vm: MainVM) {
         ) permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    Box(Modifier.fillMaxSize().background(Bg)) {
+    val activeCount = Queue.jobs.count { it.state == JobState.RUNNING || it.state == JobState.QUEUED }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Bg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        SegmentedTopBar(vm = vm, activeCount = activeCount, totalCount = Queue.jobs.size)
+
         Column(
-            Modifier
-                .fillMaxSize()
-                .widthIn(max = 560.dp)
-                .align(Alignment.TopCenter)
+            modifier = Modifier
+                .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp)
-                .padding(top = 18.dp, bottom = 28.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Accent),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(painterResource(R.drawable.ic_logo), null, Modifier.size(34.dp))
-                }
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("getin", color = Wht, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.7).sp)
-                    Text("MEDIA, MADE SIMPLE", color = Dim, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.35.sp)
-                }
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Surf)
-                        .border(1.dp, Line, RoundedCornerShape(50))
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(Modifier.size(6.dp).background(if (vm.engineReady) Accent else Color(0xFFE3B76A), CircleShape))
-                    Spacer(Modifier.width(7.dp))
-                    Text(if (vm.engineReady) "READY" else "STARTING", color = Dim, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
-                }
+            if (vm.viewTab == 0) {
+                NowView(vm, ctx)
+            } else {
+                SavedView(vm, ctx)
             }
+        }
 
-            Spacer(Modifier.height(42.dp))
-            Text("YOUR MEDIA,", color = Dim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.2.sp)
-            Spacer(Modifier.height(8.dp))
+        // Minimal understated footer for manual yt-dlp engine update
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Text(
-                "ready to\nkeep.",
-                color = Wht,
-                fontSize = 46.sp,
-                lineHeight = 48.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-2.4).sp
-            )
-            Spacer(Modifier.height(13.dp))
-            Text(
-                "One link in. Your favourite moments,\nright where you want them.",
+                text = if (vm.engineMsg.isNotEmpty()) vm.engineMsg else "GetIn · Downloads/GetIn",
                 color = Dim,
-                fontSize = 14.sp,
-                lineHeight = 21.sp
+                fontSize = 10.5.sp
             )
-            Spacer(Modifier.height(30.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("PASTE A LINK", color = Wht, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.weight(1f))
-                Text("YouTube · Instagram · more", color = Dim, fontSize = 10.sp)
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = vm.url,
-                onValueChange = {
-                    vm.url = it
-                    if (!busy && vm.phase != Phase.IDLE) {
-                        vm.phase = Phase.IDLE
-                        vm.info = null
-                    }
-                },
-                placeholder = { Text("Paste your video or audio link", color = Color(0xFF727971), fontSize = 13.sp) },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { if (vm.engineReady && !busy) vm.analyze() }),
-                trailingIcon = {
-                    TextButton(
-                        onClick = {
-                            clip.getText()?.text?.let {
-                                vm.url = it
-                                vm.phase = Phase.IDLE
-                                vm.info = null
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 11.dp)
-                    ) {
-                        Text("PASTE", color = Accent, fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 0.8.sp)
-                    }
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Accent,
-                    unfocusedBorderColor = Line,
-                    focusedContainerColor = Surf,
-                    unfocusedContainerColor = Surf,
-                    focusedTextColor = Wht,
-                    unfocusedTextColor = Wht,
-                    cursorColor = Accent
-                ),
-                modifier = Modifier.fillMaxWidth()
+            Text(
+                text = "Update engine",
+                color = if (vm.engineReady) Accent else Dim,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(enabled = vm.engineReady) { vm.updateEngine() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             )
-            Spacer(Modifier.height(13.dp))
-
-            val ph = vm.phase
-            if (ph == Phase.IDLE || ph == Phase.ERROR || ph == Phase.LOADING) {
-                PillButton(
-                    text = if (ph == Phase.LOADING) "Detecting qualities…" else "Find best quality",
-                    enabled = vm.engineReady && ph != Phase.LOADING && vm.url.isNotBlank()
-                ) { vm.analyze() }
-            }
-
-            if (vm.engineMsg.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Text(vm.engineMsg, color = Dim, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 2.dp))
-            }
-
-            if (ph == Phase.ERROR) {
-                Spacer(Modifier.height(14.dp))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF241514))
-                        .border(1.dp, Err.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                        .padding(16.dp)
-                ) {
-                    Text(vm.error, color = Err, fontSize = 13.sp, lineHeight = 19.sp)
-                }
-            }
-
-            val info = vm.info
-            if (info != null && ph == Phase.READY) {
-                val audioOnly = info.videos.isEmpty()
-                val tab = if (audioOnly) 1 else vm.tab
-
-                Spacer(Modifier.height(22.dp))
-                Column(Modifier.animateContentSize()) {
-                    if (info.thumb != null) {
-                        Box {
-                            AsyncImage(
-                                model = info.thumb,
-                                contentDescription = "Media thumbnail",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(Surf)
-                            )
-                            if (info.duration > 0) {
-                                Text(
-                                    fmtDur(info.duration),
-                                    color = Wht,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(11.dp)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(Color.Black.copy(alpha = 0.78f))
-                                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(17.dp))
-                    }
-                    Text(
-                        info.title,
-                        color = Wht,
-                        fontSize = 18.sp,
-                        lineHeight = 24.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val meta = listOf(info.uploader, info.site).filter { it.isNotEmpty() }.joinToString("  ·  ")
-                    if (meta.isNotEmpty()) {
-                        Spacer(Modifier.height(5.dp))
-                        Text(meta, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Spacer(Modifier.height(22.dp))
-
-                    if (!audioOnly) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(17.dp))
-                                .background(Surf)
-                                .border(1.dp, Line, RoundedCornerShape(17.dp))
-                                .padding(4.dp)
-                        ) {
-                            TabPill("Video", tab == 0, Modifier.weight(1f)) { vm.tab = 0 }
-                            TabPill("Audio", tab == 1, Modifier.weight(1f)) { vm.tab = 1 }
-                        }
-                        Spacer(Modifier.height(15.dp))
-                    }
-
-                    if (tab == 0 && info.videos.isNotEmpty()) {
-                        info.videos.forEachIndexed { index, video ->
-                            OptionRow(video.label, video.tag, if (video.size > 0) "~${fmtSize(video.size)}" else "", vm.selVideo == index) {
-                                vm.selVideo = index
-                            }
-                        }
-                    } else {
-                        info.audios.forEachIndexed { index, audio ->
-                            OptionRow(audio.label, audio.sub, "", vm.selAudio == index) { vm.selAudio = index }
-                        }
-                    }
-                    Spacer(Modifier.height(7.dp))
-                    val selectedLabel = if (tab == 0 && info.videos.isNotEmpty()) {
-                        info.videos[vm.selVideo.coerceIn(0, info.videos.size - 1)].label
-                    } else {
-                        info.audios[vm.selAudio.coerceIn(0, info.audios.size - 1)].label
-                    }
-                    PillButton("Add $selectedLabel to queue") {
-                        vm.enqueue()
-                        Toast.makeText(ctx, "Queue me add ho gaya ✓", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-
-            val jobs = Queue.jobs
-            if (jobs.isNotEmpty()) {
-                Spacer(Modifier.height(34.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Your queue", color = Wht, fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
-                        Spacer(Modifier.height(2.dp))
-                        Text("${jobs.size} ${if (jobs.size == 1) "item" else "items"}", color = Dim, fontSize = 11.sp)
-                    }
-                    if (jobs.any { it.state != JobState.QUEUED && it.state != JobState.RUNNING }) {
-                        TextButton(onClick = { Queue.clearFinished() }) {
-                            Text("Clear finished", color = Dim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                jobs.toList().forEach { job -> key(job.id) { JobCard(job, ctx) } }
-            }
-
-            Spacer(Modifier.height(34.dp))
-            HorizontalDivider(color = Line.copy(alpha = 0.75f), thickness = 1.dp)
-            Spacer(Modifier.height(15.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "For personal use. Respect copyright & platform terms.",
-                    color = Color(0xFF737A72),
-                    fontSize = 10.sp,
-                    lineHeight = 15.sp,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = { vm.updateEngine() }, enabled = vm.engineReady) {
-                    Text("Update engine", color = Dim, fontSize = 10.sp)
-                }
-            }
         }
     }
 }

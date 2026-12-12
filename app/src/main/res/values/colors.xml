@@ -1,3 +1,4 @@
 <resources>
-    <color name="black">#090B09</color>
+    <color name="white">#FFFFFF</color>
+    <color name="accent_blue">#007AFF</color>
 </resources>

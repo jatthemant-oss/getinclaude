@@ -1,5 +1,6 @@
 package app.getin
 
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,7 +21,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import android.app.Application
 import java.io.File
 
 object Engine {
@@ -62,7 +62,7 @@ object Queue {
 
     fun add(ctx: Context, info: MediaInfo, audio: Boolean, v: VideoOpt?, a: AudioOpt?) {
         val label = if (audio) (a?.label ?: "Audio") else (v?.label ?: "Video")
-        jobs.add(Job("getin-" + System.nanoTime(), info, audio, v, a, label))
+        jobs.add(0, Job("getin-" + System.nanoTime(), info, audio, v, a, label))
         ContextCompat.startForegroundService(ctx, Intent(ctx, DownloadService::class.java))
     }
 
@@ -115,7 +115,7 @@ class DownloadService : Service() {
     private fun loop() {
         while (true) {
             val job = synchronized(lock) {
-                val n = Queue.jobs.firstOrNull { it.state == JobState.QUEUED }
+                val n = Queue.jobs.lastOrNull { it.state == JobState.QUEUED }
                 if (n == null) looping = false else n.state = JobState.RUNNING
                 n
             } ?: break
@@ -160,6 +160,7 @@ class DownloadService : Service() {
         val req = YoutubeDLRequest(job.info.webUrl)
         req.addOption("--no-playlist")
         req.addOption("--no-mtime")
+        req.addOption("--windows-filenames")
         req.addOption("-N", "8")
         req.addOption("--http-chunk-size", "10M")
         req.addOption("-o", dir.absolutePath + "/%(title).80s [%(id)s].%(ext)s")
@@ -205,7 +206,7 @@ class DownloadService : Service() {
                             job.status = "Processing…"
                         } else if (p.toFloat() >= 0f) {
                             job.progress = (p.toFloat() / 100f).coerceIn(0f, 1f)
-                            job.status = "Downloading ${p.toInt()}%" + (if (eta > 0) " · ${eta}s left" else "")
+                            job.status = "Downloading ${p.toInt()}%" + (if (eta > 0) " · ${eta}s" else "")
                         }
                         update(job)
                     }
@@ -235,7 +236,7 @@ class DownloadService : Service() {
             job.savedMime = res.second
             job.savedName = name
             job.progress = 1f
-            job.status = "Saved ✓"
+            job.status = "Saved"
             job.state = JobState.DONE
             val done = NotificationCompat.Builder(this, CH_DONE)
                 .setSmallIcon(R.drawable.ic_logo)

@@ -10,7 +10,6 @@ import android.webkit.MimeTypeMap
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
@@ -108,19 +107,24 @@ fun parseInfo(json: String, link: String): MediaInfo {
             q >= 720 -> "HD"
             else -> ""
         }
-        VideoOpt(e.value[0].toInt(), "${q}p", tag, e.value[1])
+        val lbl = when {
+            q >= 2160 -> "4K"
+            q >= 1440 -> "2K"
+            else -> "${q}p"
+        }
+        VideoOpt(e.value[0].toInt(), lbl, tag, e.value[1])
     }
     if (videos.isEmpty() && !(anyAudioOnly && !anyVideo)) {
-        videos = listOf(VideoOpt(0, "Best available", "Auto", 0L))
+        videos = listOf(VideoOpt(0, "Best", "Auto", 0L))
     }
 
     val audios = ArrayList<AudioOpt>()
-    val origSub = if (srcAbr > 0) "${srcExt.uppercase()} · ~$srcAbr kbps · no re-encode" else "Source quality · no re-encode"
+    val origSub = if (srcAbr > 0) "${srcExt.uppercase()} · ~${srcAbr}k · source" else "Source quality"
     audios.add(AudioOpt(0, "Original", origSub))
     for (t in listOf(320, 192, 160, 128)) {
-        if (srcAbr == 0 || t <= srcAbr + 8) audios.add(AudioOpt(t, "MP3 $t kbps", "Converted"))
+        if (srcAbr == 0 || t <= srcAbr + 8) audios.add(AudioOpt(t, "MP3 ${t}k", "Converted"))
     }
-    if (audios.size == 1) audios.add(AudioOpt(128, "MP3 128 kbps", "Converted"))
+    if (audios.size == 1) audios.add(AudioOpt(128, "MP3 128k", "Converted"))
 
     val thumb = js(o, "thumbnail").ifEmpty { null }
     val up = js(o, "uploader").ifEmpty { js(o, "channel") }
@@ -165,9 +169,10 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     var url by mutableStateOf("")
     var phase by mutableStateOf(Phase.IDLE)
     var info by mutableStateOf<MediaInfo?>(null)
-    var tab by mutableIntStateOf(0)
-    var selVideo by mutableIntStateOf(0)
-    var selAudio by mutableIntStateOf(0)
+    var tab by mutableIntStateOf(0)          // 0 = Video, 1 = Audio MP3
+    var viewTab by mutableIntStateOf(0)      // 0 = Ready/Now, 1 = Saved
+    var savedFilter by mutableIntStateOf(0)  // 0 = All, 1 = Video, 2 = MP3
+    var pasteOpen by mutableStateOf(false)
     var error by mutableStateOf("")
     var engineReady by mutableStateOf(false)
     var engineMsg by mutableStateOf("Preparing engine…")
@@ -236,8 +241,19 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         }
         url = text
         info = null
+        error = ""
+        pasteOpen = false
+        viewTab = 0
         phase = Phase.IDLE
         if (engineReady) analyze() else autoStart = true
+    }
+
+    fun dismiss() {
+        url = ""
+        info = null
+        error = ""
+        pasteOpen = false
+        phase = Phase.IDLE
     }
 
     fun analyze() {
@@ -247,6 +263,8 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             phase = Phase.ERROR
             return
         }
+        pasteOpen = false
+        viewTab = 0
         phase = Phase.LOADING
         error = ""
         viewModelScope.launch(Dispatchers.IO) {
@@ -258,8 +276,6 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 req.addOption("--socket-timeout", "15")
                 val resp = YoutubeDL.getInstance().execute(req)
                 val mi = parseInfo(resp.out, link)
-                selVideo = 0
-                selAudio = 0
                 tab = if (mi.videos.isEmpty()) 1 else 0
                 info = mi
                 phase = Phase.READY
@@ -270,14 +286,16 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun enqueue() {
+    fun enqueueDirect(audio: Boolean, index: Int) {
         val i = info ?: return
-        val audio = i.videos.isEmpty() || tab == 1
-        val v = if (audio) null else i.videos[selVideo.coerceIn(0, i.videos.size - 1)]
-        val a = if (audio) i.audios[selAudio.coerceIn(0, i.audios.size - 1)] else null
-        Queue.add(app, i, audio, v, a)
+        val v = if (audio || i.videos.isEmpty()) null else i.videos[index.coerceIn(0, i.videos.size - 1)]
+        val a = if (audio || i.videos.isEmpty()) i.audios[index.coerceIn(0, i.audios.size - 1)] else null
+        Queue.add(app, i, audio || i.videos.isEmpty(), v, a)
         url = ""
         info = null
+        error = ""
+        pasteOpen = false
         phase = Phase.IDLE
+        viewTab = 1
     }
 }

@@ -141,11 +141,23 @@ fun parseInfo(json: String, link: String): MediaInfo {
     )
 }
 
-fun saveToDownloads(ctx: Context, f: File): Pair<Uri, String> {
+fun sanitizeFilename(name: String): String =
+    name.replace(Regex("[\\\\/:*?\"<>|\\r\\n]+"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(100)
+
+fun saveToDownloads(ctx: Context, f: File, customTitle: String? = null): Pair<Uri, String> {
     val ext = f.extension.lowercase()
     val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+    val cleanTitle = customTitle?.let { sanitizeFilename(it) }.orEmpty()
+    val displayName = if (cleanTitle.isNotEmpty()) {
+        if (ext.isNotEmpty()) "$cleanTitle.$ext" else cleanTitle
+    } else {
+        f.name
+    }
     val values = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+        put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
         put(MediaStore.MediaColumns.MIME_TYPE, mime)
         put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/GetIn")
     }
@@ -169,10 +181,11 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     var url by mutableStateOf("")
     var phase by mutableStateOf(Phase.IDLE)
     var info by mutableStateOf<MediaInfo?>(null)
+    var customTitle by mutableStateOf("")
+    var editingTitle by mutableStateOf(false)
     var tab by mutableIntStateOf(0)          // 0 = Video, 1 = Audio MP3
     var viewTab by mutableIntStateOf(0)      // 0 = Ready/Now, 1 = Saved
     var savedFilter by mutableIntStateOf(0)  // 0 = All, 1 = Video, 2 = MP3
-    var pasteOpen by mutableStateOf(false)
     var error by mutableStateOf("")
     var engineReady by mutableStateOf(false)
     var engineMsg by mutableStateOf("Preparing engine…")
@@ -241,8 +254,9 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         }
         url = text
         info = null
+        customTitle = ""
+        editingTitle = false
         error = ""
-        pasteOpen = false
         viewTab = 0
         phase = Phase.IDLE
         if (engineReady) analyze() else autoStart = true
@@ -251,8 +265,9 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     fun dismiss() {
         url = ""
         info = null
+        customTitle = ""
+        editingTitle = false
         error = ""
-        pasteOpen = false
         phase = Phase.IDLE
     }
 
@@ -263,7 +278,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             phase = Phase.ERROR
             return
         }
-        pasteOpen = false
+        editingTitle = false
         viewTab = 0
         phase = Phase.LOADING
         error = ""
@@ -278,6 +293,8 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 val mi = parseInfo(resp.out, link)
                 tab = if (mi.videos.isEmpty()) 1 else 0
                 info = mi
+                customTitle = mi.title
+                editingTitle = false
                 phase = Phase.READY
             } catch (e: Exception) {
                 error = cleanErr(e.message)
@@ -288,13 +305,16 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
 
     fun enqueueDirect(audio: Boolean, index: Int) {
         val i = info ?: return
-        val v = if (audio || i.videos.isEmpty()) null else i.videos[index.coerceIn(0, i.videos.size - 1)]
-        val a = if (audio || i.videos.isEmpty()) i.audios[index.coerceIn(0, i.audios.size - 1)] else null
-        Queue.add(app, i, audio || i.videos.isEmpty(), v, a)
+        val finalTitle = customTitle.trim().ifEmpty { i.title }
+        val finalInfo = i.copy(title = finalTitle)
+        val v = if (audio || finalInfo.videos.isEmpty()) null else finalInfo.videos[index.coerceIn(0, finalInfo.videos.size - 1)]
+        val a = if (audio || finalInfo.videos.isEmpty()) finalInfo.audios[index.coerceIn(0, finalInfo.audios.size - 1)] else null
+        Queue.add(app, finalInfo, audio || finalInfo.videos.isEmpty(), v, a)
         url = ""
         info = null
+        customTitle = ""
+        editingTitle = false
         error = ""
-        pasteOpen = false
         phase = Phase.IDLE
         viewTab = 1
     }

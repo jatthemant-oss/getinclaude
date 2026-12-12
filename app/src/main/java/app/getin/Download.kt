@@ -147,7 +147,7 @@ class DownloadService : Service() {
     }
 
     private fun update(job: Job) {
-        val pct = if (job.status.startsWith("Downloading")) (job.progress * 100).toInt() else -1
+        val pct = (job.progress * 100).toInt().coerceIn(0, 100)
         val key = pct * 1000 + job.status.length
         if (key == lastPct) return
         lastPct = key
@@ -195,18 +195,53 @@ class DownloadService : Service() {
                 try {
                     dir.deleteRecursively()
                     dir.mkdirs()
+                    job.progress = 0.03f
                     job.status = if (attempt == 0) "Starting…" else "Retrying…"
                     update(job)
                     val req = buildRequest(job, dir)
-                    YoutubeDL.getInstance().execute(req, job.id) { p, eta, line ->
+
+                    // Single-pass monotonic progress tracker (prevents 0->100% double-fill on video+audio streams)
+                    var streamIdx = 0
+                    var destCount = 0
+                    var peakRaw = 0f
+                    var monoProgress = 0.03f
+
+                    YoutubeDL.getInstance().execute(req, job.id) { p, _, line ->
                         val l = line ?: ""
+                        if (l.contains("[download] Destination:")) {
+                            destCount++
+                            if (destCount > 1) {
+                                streamIdx = 1
+                                peakRaw = 0f
+                            }
+                        }
                         if (l.contains("[Merger]") || l.contains("[ExtractAudio]") ||
                             l.contains("[VideoConvertor]") || l.contains("[Fixup")
                         ) {
-                            job.status = "Processing…"
+                            monoProgress = maxOf(monoProgress, 0.96f)
+                            job.progress = monoProgress
+                            job.status = "Downloading ${(monoProgress * 100).toInt()}%"
                         } else if (p.toFloat() >= 0f) {
-                            job.progress = (p.toFloat() / 100f).coerceIn(0f, 1f)
-                            job.status = "Downloading ${p.toInt()}%" + (if (eta > 0) " · ${eta}s" else "")
+                            val raw = (p.toFloat() / 100f).coerceIn(0f, 1f)
+                            // Fallback detection if Destination line wasn't emitted before second stream
+                            if (!job.audio && streamIdx == 0 && peakRaw > 0.55f && raw < 0.25f) {
+                                streamIdx = 1
+                                peakRaw = raw
+                            } else if (raw > peakRaw) {
+                                peakRaw = raw
+                            }
+                            val mapped = if (job.audio) {
+                                0.03f + raw * 0.85f
+                            } else if (streamIdx == 0) {
+                                0.03f + raw * 0.79f
+                            } else {
+                                0.82f + raw * 0.13f
+                            }
+                            if (mapped > monoProgress) {
+                                monoProgress = mapped.coerceAtMost(0.96f)
+                                job.progress = monoProgress
+                            }
+                            job.status = "Downloading ${(monoProgress * 100).toInt()}%"
                         }
                         update(job)
                     }
@@ -228,13 +263,13 @@ class DownloadService : Service() {
                 ?.filter { it.isFile && it.extension.lowercase() !in listOf("part", "ytdl", "json", "tmp", "temp") }
                 ?.maxByOrNull { it.lastModified() }
                 ?: throw Exception("Output file nahi mili")
-            job.status = "Saving…"
+            job.progress = maxOf(job.progress, 0.98f)
+            job.status = "Downloading 98%"
             update(job)
-            val name = f.name
-            val res = saveToDownloads(app, f)
+            val res = saveToDownloads(app, f, job.info.title)
             job.savedUri = res.first
             job.savedMime = res.second
-            job.savedName = name
+            job.savedName = job.info.title
             job.progress = 1f
             job.status = "Saved"
             job.state = JobState.DONE

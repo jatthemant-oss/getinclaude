@@ -525,6 +525,12 @@ fun sanitizeFilename(name: String): String =
         .trimStart('.', ' ')
         .trimEnd('.', ' ')
         .take(100)
+        .let { full ->
+            // Android filename limit bytes me hota hai (Hindi/emoji = 3-4 bytes)
+            var s = full
+            while (s.toByteArray().size > 180) s = s.dropLast(1)
+            if (s.isNotEmpty() && s.last().isHighSurrogate()) s.dropLast(1) else s
+        }
 
 private fun extractDurationMs(f: File): Long {
     val mmr = MediaMetadataRetriever()
@@ -543,7 +549,8 @@ fun saveToMedia(
     f: File,
     isAudio: Boolean,
     customTitle: String? = null,
-    artist: String? = null
+    artist: String? = null,
+    album: String = "GetIn"
 ): Pair<Uri, String> {
     val ext = f.extension.lowercase().ifEmpty { if (isAudio) "mp3" else "mp4" }
     val mime = when (ext) {
@@ -556,7 +563,7 @@ fun saveToMedia(
     }
     val cleanTitle = customTitle?.let { sanitizeFilename(it) }.orEmpty()
         .ifEmpty { "GetIn_${System.currentTimeMillis() / 1000L}" }
-    val displayName = "$cleanTitle.$ext"
+    val displayName = "$cleanTitle ${System.currentTimeMillis() % 1000000L}.$ext"
     val targetUri = if (isAudio) {
         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     } else {
@@ -584,7 +591,7 @@ fun saveToMedia(
             put(MediaStore.Audio.Media.IS_MUSIC, 1)
             put(MediaStore.Audio.Media.TITLE, cleanTitle)
             put(MediaStore.Audio.Media.ARTIST, cleanArtist)
-            put(MediaStore.Audio.Media.ALBUM, "GetIn")
+            put(MediaStore.Audio.Media.ALBUM, album)
         } else {
             put(MediaStore.Video.Media.TITLE, cleanTitle)
         }
@@ -605,7 +612,7 @@ fun saveToMedia(
                 put(MediaStore.Audio.Media.IS_MUSIC, 1)
                 put(MediaStore.Audio.Media.TITLE, cleanTitle)
                 put(MediaStore.Audio.Media.ARTIST, cleanArtist)
-                put(MediaStore.Audio.Media.ALBUM, "GetIn")
+                put(MediaStore.Audio.Media.ALBUM, album)
             }
         }
         ctx.contentResolver.update(uri, doneValues, null, null)

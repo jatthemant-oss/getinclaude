@@ -23,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -108,24 +109,56 @@ private fun downloadThumbJpeg(thumbUrl: String?, headers: Map<String, String>): 
         }
         if (conn.responseCode !in 200..399) return null
         val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) } ?: return null
-        val maxSide = 600
-        val scaled = if (bmp.width > maxSide || bmp.height > maxSide) {
-            val ratio = maxSide.toFloat() / maxOf(bmp.width, bmp.height).toFloat()
-            Bitmap.createScaledBitmap(
-                bmp,
-                (bmp.width * ratio).toInt().coerceAtLeast(1),
-                (bmp.height * ratio).toInt().coerceAtLeast(1),
-                true
-            ).also { if (it !== bmp) bmp.recycle() }
-        } else bmp
-        val baos = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 88, baos)
-        scaled.recycle()
-        baos.toByteArray()
+        toCoverJpeg(bmp)
     } catch (_: Exception) {
         null
     } finally {
         conn?.disconnect()
+    }
+}
+
+private fun toCoverJpeg(bmp: Bitmap): ByteArray {
+    val maxSide = 600
+    val scaled = if (bmp.width > maxSide || bmp.height > maxSide) {
+        val ratio = maxSide.toFloat() / maxOf(bmp.width, bmp.height).toFloat()
+        Bitmap.createScaledBitmap(
+            bmp,
+            (bmp.width * ratio).toInt().coerceAtLeast(1),
+            (bmp.height * ratio).toInt().coerceAtLeast(1),
+            true
+        ).also { if (it !== bmp) bmp.recycle() }
+    } else bmp
+    val baos = ByteArrayOutputStream()
+    scaled.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+    scaled.recycle()
+    return baos.toByteArray()
+}
+
+// Thumbnail na mile to video ka pehla frame cover banta hai
+private fun firstFrameCover(job: Job, dir: File): ByteArray? {
+    val vdir = File(dir, "cover")
+    return try {
+        vdir.mkdirs()
+        val req = YoutubeDLRequest(job.info.webUrl)
+        if (job.info.referer.isNotEmpty()) req.addOption("--referer", job.info.referer)
+        req.addOption("--no-playlist")
+        req.addOption("--no-check-certificates")
+        req.addOption("-f", "bv*/b")
+        req.addOption("-S", "res:720,vcodec:h264")
+        req.addOption("-o", vdir.absolutePath + "/frame.%(ext)s")
+        YoutubeDL.getInstance().execute(req, job.id)
+        val video = vdir.listFiles()?.firstOrNull { it.isFile && it.extension != "part" } ?: return null
+        val mmr = MediaMetadataRetriever()
+        try {
+            mmr.setDataSource(video.absolutePath)
+            mmr.getFrameAtTime(0L)?.let { toCoverJpeg(it) }
+        } finally {
+            mmr.release()
+        }
+    } catch (_: Exception) {
+        null
+    } finally {
+        vdir.deleteRecursively()
     }
 }
 
@@ -156,10 +189,9 @@ private fun id3Utf16Frame(id: String, text: String): ByteArray {
     return id3Frame(id, payload)
 }
 
-private fun embedMp3Id3(mp3File: File, title: String, artist: String, thumbUrl: String?, headers: Map<String, String>) {
+private fun embedMp3Id3(mp3File: File, title: String, artist: String, album: String, jpeg: ByteArray?) {
     if (!mp3File.extension.equals("mp3", ignoreCase = true)) return
     try {
-        val jpeg = downloadThumbJpeg(thumbUrl, headers)
         val frames = ByteArrayOutputStream()
 
         // TIT2 (edited title), TPE1 (artist), TALB (album) in UTF-16LE with BOM
@@ -167,7 +199,7 @@ private fun embedMp3Id3(mp3File: File, title: String, artist: String, thumbUrl: 
         if (cleanTitle.isNotEmpty()) frames.write(id3Utf16Frame("TIT2", cleanTitle))
         val cleanArtist = artist.trim().ifEmpty { "GetIn" }
         frames.write(id3Utf16Frame("TPE1", cleanArtist))
-        frames.write(id3Utf16Frame("TALB", "GetIn"))
+        frames.write(id3Utf16Frame("TALB", album))
 
         // APIC frame (Front Cover JPEG)
         if (jpeg != null && jpeg.isNotEmpty()) {
@@ -335,7 +367,7 @@ class DownloadService : Service() {
             req.addOption("-N", "4")
         }
 
-        req.addOption("-o", dir.absolutePath + "/%(title).80s [%(id)s].%(ext)s")
+        req.addOption("-o", dir.absolutePath + "/%(title).80B [%(id)s].%(ext)s")
         if (job.audio) {
             val o = job.aud
             req.addOption("-f", "ba/b")
@@ -443,10 +475,18 @@ class DownloadService : Service() {
             job.progress = maxOf(job.progress, 0.98f)
             job.status = "Downloading 98%"
             update(job)
+            // Har gaane ka apna album, warna players sabka cover ek jaisa dikhate hain
+            val mediaId = f.nameWithoutExtension.substringAfterLast('[', "").substringBefore(']')
+                .ifEmpty { job.id.takeLast(8) }
+            val album = job.info.title.trim().take(60) + " · " + mediaId.takeLast(16)
             if (job.audio && f.extension.equals("mp3", ignoreCase = true)) {
-                embedMp3Id3(f, job.info.title, job.info.uploader, job.info.thumb, job.info.reqHeaders)
+                val cover = downloadThumbJpeg(job.info.thumb, job.info.reqHeaders)
+                    ?: downloadThumbJpeg(job.info.thumb, job.info.reqHeaders)
+                    ?: firstFrameCover(job, dir)
+                if (job.cancelled) throw Exception("Cancelled")
+                embedMp3Id3(f, job.info.title, job.info.uploader, album, cover)
             }
-            val res = saveToMedia(app, f, job.audio, job.info.title, job.info.uploader)
+            val res = saveToMedia(app, f, job.audio, job.info.title, job.info.uploader, album)
             job.savedUri = res.first
             job.savedMime = res.second
             job.savedName = job.info.title

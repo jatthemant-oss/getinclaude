@@ -25,6 +25,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import java.io.ByteArrayOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -68,6 +70,49 @@ class Job(
 object Queue {
     val jobs = mutableStateListOf<Job>()
 
+    private var store: android.content.SharedPreferences? = null
+
+    // App band hone ke baad bhi Saved list rahe
+    fun load(ctx: Context) {
+        if (store != null) return
+        val p = ctx.applicationContext.getSharedPreferences("getin_saved", Context.MODE_PRIVATE)
+        store = p
+        runCatching {
+            val arr = JSONArray(p.getString("jobs", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val info = MediaInfo(
+                    o.getString("url"), o.getString("title"), o.getString("uploader"),
+                    o.optString("thumb").ifEmpty { null }, o.getInt("duration"), o.getString("site"),
+                    emptyList(), emptyList()
+                )
+                jobs.add(Job(o.getString("id"), info, o.getBoolean("audio"), null, null, o.getString("label")).apply {
+                    state = JobState.DONE
+                    progress = 1f
+                    status = "Saved"
+                    savedUri = Uri.parse(o.getString("uri"))
+                    savedMime = o.getString("mime")
+                    savedName = o.getString("name")
+                })
+            }
+        }
+    }
+
+    @Synchronized
+    fun save() {
+        val arr = JSONArray()
+        jobs.toList().filter { it.state == JobState.DONE }.forEach { j ->
+            arr.put(
+                JSONObject().put("id", j.id).put("url", j.info.webUrl).put("title", j.info.title)
+                    .put("uploader", j.info.uploader).put("thumb", j.info.thumb ?: "")
+                    .put("duration", j.info.duration).put("site", j.info.site).put("audio", j.audio)
+                    .put("label", j.label).put("uri", j.savedUri.toString())
+                    .put("mime", j.savedMime).put("name", j.savedName)
+            )
+        }
+        store?.edit()?.putString("jobs", arr.toString())?.apply()
+    }
+
     fun add(ctx: Context, info: MediaInfo, audio: Boolean, v: VideoOpt?, a: AudioOpt?) {
         val label = if (audio) (a?.label ?: "Audio") else (v?.label ?: "Video")
         jobs.add(0, Job("getin-" + System.nanoTime(), info, audio, v, a, label))
@@ -85,11 +130,15 @@ object Queue {
     }
 
     fun remove(j: Job) {
-        if (j.state != JobState.RUNNING) jobs.remove(j)
+        if (j.state != JobState.RUNNING) {
+            jobs.remove(j)
+            save()
+        }
     }
 
     fun clearFinished() {
         jobs.removeAll { it.state != JobState.QUEUED && it.state != JobState.RUNNING }
+        save()
     }
 }
 
@@ -141,6 +190,8 @@ private fun firstFrameCover(job: Job, dir: File): ByteArray? {
         vdir.mkdirs()
         val req = YoutubeDLRequest(job.info.webUrl)
         if (job.info.referer.isNotEmpty()) req.addOption("--referer", job.info.referer)
+        job.info.reqHeaders["User-Agent"]?.let { req.addOption("--user-agent", it) }
+        job.info.reqHeaders["Cookie"]?.let { req.addOption("--add-header", "Cookie:$it") }
         req.addOption("--no-playlist")
         req.addOption("--no-check-certificates")
         req.addOption("-f", "bv*/b")
@@ -332,8 +383,8 @@ class DownloadService : Service() {
     }
 
     private fun buildRequest(job: Job, dir: File, safeFallback: Boolean): YoutubeDLRequest {
-        val targetUrl = if (!job.audio && job.info.referer.isNotEmpty() && !job.video?.probeUrl.isNullOrEmpty()) {
-            job.video!!.probeUrl
+        val targetUrl = if (!job.audio && job.info.referer.isNotEmpty() && job.video?.selHeight == 0 && !job.video.probeUrl.isEmpty()) {
+            job.video.probeUrl
         } else if (job.audio && job.info.referer.isNotEmpty() && job.info.bestAudioUrl.isNotEmpty()) {
             job.info.bestAudioUrl
         } else {
@@ -345,7 +396,8 @@ class DownloadService : Service() {
         val req = YoutubeDLRequest(targetUrl)
         if (job.info.referer.isNotEmpty()) {
             req.addOption("--referer", job.info.referer)
-            req.addOption("--user-agent", "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+            req.addOption("--user-agent", job.info.reqHeaders["User-Agent"] ?: "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+            job.info.reqHeaders["Cookie"]?.let { req.addOption("--add-header", "Cookie:$it") }
         }
         req.addOption("--no-playlist")
         req.addOption("--no-mtime")
@@ -480,8 +532,8 @@ class DownloadService : Service() {
                 .ifEmpty { job.id.takeLast(8) }
             val album = job.info.title.trim().take(60) + " · " + mediaId.takeLast(16)
             if (job.audio && f.extension.equals("mp3", ignoreCase = true)) {
-                val cover = downloadThumbJpeg(job.info.thumb, job.info.reqHeaders)
-                    ?: downloadThumbJpeg(job.info.thumb, job.info.reqHeaders)
+                val cover = downloadThumbJpeg(job.info.thumb, job.info.reqHeaders - "Cookie")
+                    ?: downloadThumbJpeg(job.info.thumb, job.info.reqHeaders - "Cookie")
                     ?: firstFrameCover(job, dir)
                 if (job.cancelled) throw Exception("Cancelled")
                 embedMp3Id3(f, job.info.title, job.info.uploader, album, cover)
@@ -493,6 +545,7 @@ class DownloadService : Service() {
             job.progress = 1f
             job.status = "Saved"
             job.state = JobState.DONE
+            Queue.save()
             val done = NotificationCompat.Builder(this, CH_DONE)
                 .setSmallIcon(R.drawable.ic_logo)
                 .setContentTitle("Download complete")

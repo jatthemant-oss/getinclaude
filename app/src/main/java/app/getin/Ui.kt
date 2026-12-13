@@ -707,6 +707,11 @@ private fun NowView(vm: MainVM, ctx: Context) {
                         fontSize = 11.sp
                     )
 
+                    Spacer(Modifier.height(12.dp))
+                    SmallActionPill("Browser kholo →", SubtleSurface, Fg) {
+                        ctx.startActivity(Intent(ctx, BrowserActivity::class.java))
+                    }
+
                     if (vm.phase == Phase.ERROR && vm.error.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         Box(

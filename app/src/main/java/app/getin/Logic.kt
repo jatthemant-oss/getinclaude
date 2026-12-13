@@ -311,10 +311,10 @@ private fun resolveUrl(baseUrl: String, raw: String): String? {
     }
 }
 
-private fun isVideoUrl(u: String): Boolean =
+internal fun isVideoUrl(u: String): Boolean =
     Regex("\\.(mp4|m3u8|mpd|webm|mov|m4v)(\\?|#|$)", RegexOption.IGNORE_CASE).containsMatchIn(u)
 
-private fun isAudioUrl(u: String): Boolean =
+internal fun isAudioUrl(u: String): Boolean =
     Regex("\\.(mp3|m4a|aac|ogg|opus|wav|flac)(\\?|#|$)", RegexOption.IGNORE_CASE).containsMatchIn(u)
 
 private fun decodeHtmlTitle(raw: String): String =

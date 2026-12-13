@@ -12,7 +12,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handle(intent)
+        Queue.load(this)
+        if (savedInstanceState == null) handle(intent)
         setContent { GetInApp(vm) }
     }
 

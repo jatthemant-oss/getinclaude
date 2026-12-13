@@ -251,13 +251,13 @@ private fun GettingMinimalView(onCancel: () -> Unit) {
 @Composable
 private fun MinimalQualityRow(label: String, sub: String, sizeText: String, showDivider: Boolean, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = Fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.width(92.dp))
             Text(sub, color = Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text(sizeText.ifEmpty { "—" }, color = Dim, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.width(68.dp))
             Text("↓", color = Fg, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(28.dp))
         }
-        if (showDivider) HorizontalDivider(color = Hairline, thickness = 0.6.dp)
+        if (showDivider) HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = Hairline, thickness = 0.6.dp)
     }
 }
 
@@ -295,6 +295,10 @@ private fun NowView(vm: MainVM, ctx: Context) {
                             .border(1.dp, Color(0xFF1E1E23), RoundedCornerShape(20.dp))
                             .padding(12.dp)
                     ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            GPill("✕", false, small = true) { vm.dismiss() }
+                        }
+                        Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(86.dp).clip(RoundedCornerShape(14.dp)).background(SubtleSurface)) {
                                 if (info.thumb != null) AsyncImage(
@@ -321,11 +325,10 @@ private fun NowView(vm: MainVM, ctx: Context) {
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             GPill(if (vm.editingTitle) "Done" else "✎ Edit name", vm.editingTitle, small = true) {
                                 vm.editingTitle = !vm.editingTitle
                             }
-                            GPill("✕ Cancel", false, small = true) { vm.dismiss() }
                         }
                     }
 

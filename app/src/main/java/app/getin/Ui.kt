@@ -381,15 +381,23 @@ private fun NowView(vm: MainVM, ctx: Context) {
             Phase.IDLE, Phase.ERROR -> {
                 // #08 Editorial Big-Type minimal link input (zero box)
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = if (!vm.engineReady) "Preparing…" else "Drop link.",
-                        color = Fg,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp
-                    )
+                    Spacer(Modifier.height(48.dp))
+                    Row {
+                        Text(
+                            text = if (!vm.engineReady) "Preparing…" else "Drop link",
+                            color = Fg,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-1).sp,
+                            modifier = Modifier.alignByBaseline()
+                        )
+                        if (vm.engineReady) Text(
+                            ".", color = Ok, fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.alignByBaseline()
+                        )
+                    }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(20.dp))
 
                     Row(
                         modifier = Modifier
@@ -400,7 +408,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
                         Box(Modifier.weight(1f)) {
                             if (vm.url.isEmpty()) {
                                 Text(
-                                    text = "YouTube, Instagram, Pinterest, any link…",
+                                    text = "Copy link, paste here",
                                     color = Muted,
                                     fontSize = 13.sp,
                                     maxLines = 1,
@@ -423,7 +431,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
 
                         if (vm.url.isBlank()) {
                             Text(
-                                text = "Paste →",
+                                text = "Paste",
                                 color = if (vm.engineReady) Fg else Muted,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
@@ -476,25 +484,16 @@ private fun NowView(vm: MainVM, ctx: Context) {
                         thickness = 0.8.dp
                     )
 
-                    Spacer(Modifier.height(11.dp))
-
-                    Text(
-                        text = if (!vm.engineReady) "Preparing engine…" else "Copy a link and it loads automatically.",
-                        color = Muted,
-                        fontSize = 11.sp
-                    )
-
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(96.dp))
                     Row(
                         Modifier.fillMaxWidth()
                             .clickable { ctx.startActivity(Intent(ctx, BrowserActivity::class.java)) }
                             .padding(vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Browser", color = Fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text("›", color = Dim, fontSize = 16.sp)
+                        Text("Browser", color = Dim, fontSize = 13.sp)
+                        Text("↗", color = Dim, fontSize = 14.sp)
                     }
-                    HorizontalDivider(color = Hairline, thickness = 0.6.dp)
 
                     if (vm.phase == Phase.ERROR && vm.error.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))

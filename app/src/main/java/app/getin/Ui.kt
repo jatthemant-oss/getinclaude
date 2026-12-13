@@ -1,5 +1,13 @@
 package app.getin
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.foundation.layout.offset
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -100,7 +108,26 @@ fun GetInApp(vm: MainVM) {
             onSurface = Fg
         )
     ) {
-        MinimalOledScreen(vm)
+        var splash by rememberSaveable { mutableStateOf(true) }
+        LaunchedEffect(Unit) {
+            withTimeoutOrNull(4000) { snapshotFlow { vm.engineReady }.first { it } }
+            delay(400)
+            splash = false
+        }
+        Box(Modifier.fillMaxSize()) {
+            MinimalOledScreen(vm)
+            if (splash) Column(
+                Modifier.fillMaxSize().background(Bg).clickable { },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Image(painterResource(R.drawable.getin_wordmark), "getIn", Modifier.height(56.dp))
+                Spacer(Modifier.height(26.dp))
+                SwipeBar()
+                Spacer(Modifier.height(14.dp))
+                Text(if (vm.engineReady) "Engine ready ✓" else "Updating engine…", color = Dim, fontSize = 11.sp)
+            }
+        }
     }
 }
 
@@ -109,8 +136,8 @@ private fun CompactMonoPillBar(vm: MainVM, activeCount: Int, totalCount: Int) {
     val isReady = vm.phase == Phase.READY
     val isLoading = vm.phase == Phase.LOADING
     val nowLabel = when {
-        isLoading -> "Getting"
-        isReady -> "Ready"
+        isLoading -> "Now"
+        isReady -> "Now"
         else -> "Now"
     }
     val savedLabel = if (activeCount > 0) "Saved · $activeCount↓" else "Saved · $totalCount"
@@ -243,91 +270,25 @@ private fun MicroPill(
 }
 
 @Composable
-private fun GettingMinimalView(rawUrl: String) {
-    val transition = rememberInfiniteTransition(label = "getting")
-    val pulse by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 780, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "dotPulse"
+private fun SwipeBar() {
+    val t by rememberInfiniteTransition(label = "swipe").animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "x"
     )
-    val sweep by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "barSweep"
-    )
-    val hostLabel = extractHostLabel(rawUrl)
+    Box(Modifier.width(190.dp).height(3.dp).clip(RoundedCornerShape(50)).background(Hairline)) {
+        Box(Modifier.offset(x = (t * 276f - 86f).dp).width(86.dp).fillMaxHeight().background(Fg))
+    }
+}
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .alpha(pulse)
-                        .clip(CircleShape)
-                        .background(Fg)
-                )
-                Text(
-                    text = "Getting…",
-                    color = Fg,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Text(
-                text = hostLabel,
-                color = Muted,
-                fontSize = 10.5.sp,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.5.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Hairline)
-        ) {
-            val barWidth = maxWidth * 0.42f
-            val travel = maxWidth + barWidth
-            val offsetX = (travel * sweep) - barWidth
-            Box(
-                modifier = Modifier
-                    .offset(x = offsetX)
-                    .width(barWidth)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, Fg, Color.Transparent)
-                        )
-                    )
-            )
-        }
+@Composable
+private fun GettingMinimalView(onCancel: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Fetching", color = Fg, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(18.dp))
+        SwipeBar()
+        Spacer(Modifier.height(24.dp))
+        SmallActionPill("Cancel", SubtleSurface, Dim, onCancel)
     }
 }
 
@@ -405,6 +366,8 @@ private fun MinimalQualityRow(
 private fun NowView(vm: MainVM, ctx: Context) {
     val clip = LocalClipboardManager.current
 
+    BackHandler(enabled = vm.phase != Phase.IDLE) { vm.dismiss() }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -412,7 +375,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
     ) {
         when (vm.phase) {
             Phase.LOADING -> {
-                GettingMinimalView(rawUrl = vm.url)
+                GettingMinimalView { vm.dismiss() }
             }
 
             Phase.READY -> {
@@ -426,121 +389,33 @@ private fun NowView(vm: MainVM, ctx: Context) {
                         .distinct()
                         .joinToString(" · ")
 
-                    // Borderless, ultra-minimal media header directly on #000000 OLED
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(72.dp)
-                                .height(52.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(SubtleSurface)
-                        ) {
-                            if (info.thumb != null) {
-                                AsyncImage(
-                                    model = info.thumb,
-                                    contentDescription = "Thumbnail",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            if (dur.isNotEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(3.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xDD000000))
-                                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                                ) {
-                                    Text(
-                                        text = dur,
-                                        color = Fg,
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                }
-                            }
+                    Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(16.dp)).background(SubtleSurface)) {
+                        if (info.thumb != null) AsyncImage(
+                            model = info.thumb, contentDescription = "Thumbnail",
+                            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
+                        )
+                        Box(Modifier.align(Alignment.TopStart).padding(8.dp)) {
+                            SmallActionPill("←", Color(0xCC000000), Fg) { vm.dismiss() }
                         }
-
-                        Spacer(Modifier.width(12.dp))
-
-                        Column(Modifier.weight(1f)) {
-                            if (vm.editingTitle) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(SubtleSurface)
-                                        .border(0.7.dp, PillBorder, RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                                ) {
-                                    if (vm.customTitle.isEmpty()) {
-                                        Text("File name…", color = Muted, fontSize = 12.sp)
-                                    }
-                                    BasicTextField(
-                                        value = vm.customTitle,
-                                        onValueChange = { vm.customTitle = it },
-                                        singleLine = true,
-                                        textStyle = TextStyle(
-                                            color = Fg,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium
-                                        ),
-                                        cursorBrush = SolidColor(Fg),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                        keyboardActions = KeyboardActions(onDone = { vm.editingTitle = false }),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = vm.customTitle.ifBlank { info.title },
-                                    color = Fg,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    lineHeight = 17.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable { vm.editingTitle = true }
-                                )
-                            }
-                            if (sub.isNotEmpty()) {
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = sub,
-                                    color = Dim,
-                                    fontSize = 10.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                        Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                            SmallActionPill("✕", Color(0xCC000000), Fg) { vm.dismiss() }
                         }
+                        if (info.duration > 0) Text(
+                            dur, color = Fg, fontSize = 10.sp,
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                                .background(Color(0xCC000000)).padding(horizontal = 5.dp)
+                        )
                     }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 84.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        if (vm.editingTitle) {
-                            MicroPill("Done", filled = true) { vm.editingTitle = false }
-                        } else {
-                            MicroPill("✎ Edit") { vm.editingTitle = true }
-                        }
-                        MicroPill("Change") { vm.dismiss() }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BasicTextField(
+                            value = vm.customTitle, onValueChange = { vm.customTitle = it }, singleLine = true,
+                            textStyle = TextStyle(color = Fg, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                            cursorBrush = SolidColor(Fg), modifier = Modifier.weight(1f)
+                        )
+                        Text("✎", color = Dim, fontSize = 14.sp)
                     }
-
-                    Spacer(Modifier.height(14.dp))
+                    if (sub.isNotEmpty()) Text(sub, color = Dim, fontSize = 10.5.sp)
+                    Spacer(Modifier.height(10.dp))
                     HorizontalDivider(color = Hairline, thickness = 0.6.dp)
 
                     // Slim format toggle + Tap to save aligned right above sizes
@@ -660,7 +535,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
                                         } else if (raw.isNotEmpty()) {
                                             vm.url = raw
                                         } else {
-                                            Toast.makeText(ctx, "Clipboard empty", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(ctx, "Clipboard is empty", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                     .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -702,15 +577,22 @@ private fun NowView(vm: MainVM, ctx: Context) {
                     Spacer(Modifier.height(11.dp))
 
                     Text(
-                        text = if (!vm.engineReady) "Preparing engine…" else "Auto-loads from clipboard.",
+                        text = if (!vm.engineReady) "Preparing engine…" else "Copy a link and it loads automatically.",
                         color = Muted,
                         fontSize = 11.sp
                     )
 
                     Spacer(Modifier.height(12.dp))
-                    SmallActionPill("Browser kholo →", SubtleSurface, Fg) {
-                        ctx.startActivity(Intent(ctx, BrowserActivity::class.java))
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { ctx.startActivity(Intent(ctx, BrowserActivity::class.java)) }
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Browser", color = Fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("›", color = Dim, fontSize = 16.sp)
                     }
+                    HorizontalDivider(color = Hairline, thickness = 0.6.dp)
 
                     if (vm.phase == Phase.ERROR && vm.error.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
@@ -1031,7 +913,7 @@ fun MinimalOledScreen(vm: MainVM) {
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
         ) {
-            Spacer(Modifier.height(104.dp))
+            Spacer(Modifier.height(130.dp))
             CompactMonoPillBar(vm = vm, activeCount = activeCount, totalCount = Queue.jobs.size)
             Spacer(Modifier.height(22.dp))
             if (vm.viewTab == 0) {

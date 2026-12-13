@@ -1,5 +1,9 @@
 package app.getin
 
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
@@ -14,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.*
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,7 +122,7 @@ class BrowserActivity : ComponentActivity() {
                 bestAudioUrl = media, reqHeaders = headers, referer = page
             )
             Queue.add(this, info, audio, if (audio) null else v, if (audio) a else null)
-            Toast.makeText(this, "Queue me add ho gaya — Saved me dekho", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Added to queue. Check Saved.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -136,6 +139,7 @@ class BrowserActivity : ComponentActivity() {
 
     @Composable
     private fun Screen() {
+        val ua = remember { web.settings.userAgentString }
         var typed by remember(address) { mutableStateOf(address) }
         BackHandler {
             if (showList) showList = false else if (web.canGoBack()) web.goBack() else finish()
@@ -158,11 +162,23 @@ class BrowserActivity : ComponentActivity() {
             if (showList) {
                 LazyColumn(Modifier.heightIn(max = 260.dp).padding(horizontal = 14.dp)) {
                     if (found.isEmpty()) item {
-                        Text("Kuch nahi mila — video play karo, ya Page link try karo", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                        Text("No files found. Play the video, or tap Get all formats.", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
                     }
                     items(found.toList()) { u ->
                         Column(Modifier.padding(vertical = 7.dp)) {
                             Text(u.substringBefore('?').substringAfterLast('/'), color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val size by produceState(-1L, u) {
+                                value = withContext(Dispatchers.IO) {
+                                    val h = mutableMapOf("User-Agent" to ua, "Referer" to address)
+                                    CookieManager.getInstance().getCookie(u)?.let { h["Cookie"] = it }
+                                    probeContentLength(u, h)
+                                }
+                            }
+                            val ext = u.substringBefore('?').substringAfterLast('.').uppercase()
+                            Text(
+                                ext + " · " + when { size < 0L -> "checking size…"; size == 0L -> "size unknown"; else -> fmtSize(size) },
+                                color = Dim, fontSize = 11.sp
+                            )
                             Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (!isAudioUrl(u)) Pill("Video") { download(u, false) }
                                 Pill("MP3") { download(u, true) }
@@ -172,8 +188,8 @@ class BrowserActivity : ComponentActivity() {
                 }
             }
             Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Pill("Page link → GetIn") { sendPage() }
-                Pill("Download (${found.size})", filled = true) { if (showList) showList = false else openList() }
+                Pill("Files (${found.size})") { if (showList) showList = false else openList() }
+                Pill("Get all formats", filled = true) { sendPage() }
             }
         }
     }

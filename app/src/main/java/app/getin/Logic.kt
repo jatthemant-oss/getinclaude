@@ -72,7 +72,7 @@ private fun parseHeaders(o: JSONObject?): Map<String, String> {
     return map
 }
 
-private fun probeContentLength(rawUrl: String, headers: Map<String, String>): Long {
+fun probeContentLength(rawUrl: String, headers: Map<String, String>): Long {
     if (rawUrl.isBlank() || rawUrl.contains(".m3u8")) return 0L
     var conn: HttpURLConnection? = null
     return try {
@@ -664,6 +664,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     var engineMsg by mutableStateOf("Preparing engine…")
     private var updating = false
     private var autoStart = false
+    private var seq = 0 // cancel ke baad purana result ignore
     private val prefs = app.getSharedPreferences("getin", Context.MODE_PRIVATE)
     private var lastClip: String = prefs.getString("last_clip", "") ?: ""
 
@@ -676,7 +677,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val now = System.currentTimeMillis()
-            if (now - prefs.getLong("upd", 0L) > 12 * 3600 * 1000L) {
+            run { // update on every app open
                 engineMsg = "Updating engine…"
                 try {
                     YoutubeDL.getInstance().updateYoutubeDL(app)
@@ -707,7 +708,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             engineMsg = when (r) {
                 "ALREADY_UP_TO_DATE" -> "Engine already latest ✓"
                 "DONE" -> "Engine updated ✓"
-                "FAIL" -> "Update failed — internet check karo"
+                "FAIL" -> "Update failed — check your internet"
                 else -> "Update check done ✓"
             }
             updating = false
@@ -736,6 +737,8 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun dismiss() {
+        seq++
+        autoStart = false
         url = ""
         info = null
         customTitle = ""
@@ -747,7 +750,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     fun analyze() {
         val link = extractUrl(url)
         if (link == null) {
-            error = "Valid link daalo (https://...)"
+            error = "Enter a valid link (https://...)"
             phase = Phase.ERROR
             return
         }
@@ -755,6 +758,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         viewTab = 0
         phase = Phase.LOADING
         error = ""
+        val my = ++seq
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val req = YoutubeDLRequest(link)
@@ -772,12 +776,14 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                     sniffWebpageMedia(link) ?: throw ytErr
                 }
                 val mi = enrichTrueSizes(parsed)
+                if (my != seq) return@launch
                 tab = if (mi.videos.isEmpty()) 1 else 0
                 info = mi
                 customTitle = mi.title
                 editingTitle = false
                 phase = Phase.READY
             } catch (e: Exception) {
+                if (my != seq) return@launch
                 error = cleanErr(e.message)
                 phase = Phase.ERROR
             }

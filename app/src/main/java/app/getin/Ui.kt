@@ -1,5 +1,9 @@
 package app.getin
 
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.style.TextAlign
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,8 +45,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,53 +126,30 @@ fun GetInApp(vm: MainVM) {
                 verticalArrangement = Arrangement.Center
             ) {
                 Image(painterResource(R.drawable.getin_wordmark), "getIn", Modifier.height(56.dp))
-                Spacer(Modifier.height(26.dp))
-                SwipeBar()
-                Spacer(Modifier.height(14.dp))
-                Text(if (vm.engineReady) "Engine ready ✓" else "Updating engine…", color = Dim, fontSize = 11.sp)
             }
         }
     }
 }
 
 @Composable
-private fun CompactMonoPillBar(vm: MainVM, activeCount: Int, totalCount: Int) {
-    val isReady = vm.phase == Phase.READY
-    val isLoading = vm.phase == Phase.LOADING
-    val nowLabel = when {
-        isLoading -> "Now"
-        isReady -> "Now"
-        else -> "Now"
-    }
-    val savedLabel = if (activeCount > 0) "Saved · $activeCount↓" else "Saved · $totalCount"
-
+private fun GPill(text: String, selected: Boolean, small: Boolean = false, color: Color = Fg, onClick: () -> Unit) {
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = SideInset),
+        Modifier.clip(RoundedCornerShape(50))
+            .background(if (selected) Fg else Color.Transparent)
+            .border(1.dp, if (selected) Fg else Color(0xFF2A2A30), RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (small) 11.dp else 15.dp, vertical = if (small) 4.dp else 7.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(SubtleSurface)
-                .border(0.6.dp, Hairline, RoundedCornerShape(50))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            CompactSegTab(
-                label = nowLabel,
-                dot = isReady || isLoading,
-                selected = vm.viewTab == 0,
-                onClick = { vm.viewTab = 0 }
-            )
-            CompactSegTab(
-                label = savedLabel,
-                dot = false,
-                selected = vm.viewTab == 1,
-                onClick = { vm.viewTab = 1 }
-            )
-        }
+        Text(text, color = if (selected) FgInv else color, fontSize = if (small) 11.sp else 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CompactMonoPillBar(vm: MainVM, activeCount: Int, totalCount: Int) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+        GPill("Now", vm.viewTab == 0) { vm.viewTab = 0 }
+        GPill("Saved", vm.viewTab == 1) { vm.viewTab = 1 }
     }
 }
 
@@ -213,38 +192,12 @@ private fun CompactSegTab(
 
 @Composable
 private fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) Fg else Color.Transparent)
-            .then(
-                if (!selected) Modifier.border(0.6.dp, Hairline, RoundedCornerShape(50)) else Modifier
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            color = if (selected) FgInv else Dim,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
+    GPill(text, selected, small = true, onClick = onClick)
 }
 
 @Composable
 private fun SmallActionPill(text: String, bg: Color, fg: Color, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(text = text, color = fg, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-    }
+    GPill(text, selected = bg == Fg, small = true, onClick = onClick)
 }
 
 @Composable
@@ -295,72 +248,15 @@ private fun GettingMinimalView(onCancel: () -> Unit) {
 }
 
 @Composable
-private fun MinimalQualityRow(
-    label: String,
-    sub: String,
-    sizeText: String,
-    showDivider: Boolean,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                color = Fg,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                modifier = Modifier.widthIn(min = 56.dp)
-            )
-            if (sub.isNotEmpty()) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = sub,
-                    color = Dim,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            if (sizeText.isNotEmpty()) {
-                Text(
-                    text = sizeText,
-                    color = Dim,
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                Spacer(Modifier.width(9.dp))
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Fg)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "↓",
-                    color = FgInv,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
+private fun MinimalQualityRow(label: String, sub: String, sizeText: String, showDivider: Boolean, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.width(92.dp))
+            Text(sub, color = Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(sizeText.ifEmpty { "—" }, color = Dim, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.width(68.dp))
+            Text("↓", color = Fg, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(28.dp))
         }
-        if (showDivider) {
-            HorizontalDivider(color = Hairline, thickness = 0.6.dp)
-        }
+        if (showDivider) HorizontalDivider(color = Hairline, thickness = 0.6.dp)
     }
 }
 
@@ -391,55 +287,55 @@ private fun NowView(vm: MainVM, ctx: Context) {
                         .distinct()
                         .joinToString(" · ")
 
-                    Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(16.dp)).background(SubtleSurface)) {
-                        if (info.thumb != null) AsyncImage(
-                            model = info.thumb, contentDescription = "Thumbnail",
-                            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
-                        )
-                        Box(Modifier.align(Alignment.TopStart).padding(8.dp)) {
-                            SmallActionPill("←", Color(0xCC000000), Fg) { vm.dismiss() }
+                    val focus = remember { FocusRequester() }
+                    LaunchedEffect(vm.editingTitle) { if (vm.editingTitle) focus.requestFocus() }
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .border(1.dp, Color(0xFF1E1E23), RoundedCornerShape(20.dp))
+                            .padding(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(86.dp).clip(RoundedCornerShape(14.dp)).background(SubtleSurface)) {
+                                if (info.thumb != null) AsyncImage(
+                                    model = info.thumb, contentDescription = "Thumbnail",
+                                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                if (vm.editingTitle) BasicTextField(
+                                    value = vm.customTitle, onValueChange = { vm.customTitle = it }, maxLines = 3,
+                                    textStyle = TextStyle(color = Fg, fontSize = 13.5.sp, fontWeight = FontWeight.Bold),
+                                    cursorBrush = SolidColor(Fg),
+                                    modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                                ) else Text(
+                                    vm.customTitle.ifBlank { info.title }, color = Fg, fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    listOf(sub, if (info.duration > 0) dur else "").filter { it.isNotEmpty() }.joinToString(" · "),
+                                    color = Dim, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                            SmallActionPill("✕", Color(0xCC000000), Fg) { vm.dismiss() }
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            GPill(if (vm.editingTitle) "Done" else "✎ Edit name", vm.editingTitle, small = true) {
+                                vm.editingTitle = !vm.editingTitle
+                            }
+                            GPill("✕ Cancel", false, small = true) { vm.dismiss() }
                         }
-                        if (info.duration > 0) Text(
-                            dur, color = Fg, fontSize = 10.sp,
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                                .background(Color(0xCC000000)).padding(horizontal = 5.dp)
-                        )
                     }
-                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BasicTextField(
-                            value = vm.customTitle, onValueChange = { vm.customTitle = it }, singleLine = true,
-                            textStyle = TextStyle(color = Fg, fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                            cursorBrush = SolidColor(Fg), modifier = Modifier.weight(1f)
-                        )
-                        Text("✎", color = Dim, fontSize = 14.sp)
-                    }
-                    if (sub.isNotEmpty()) Text(sub, color = Dim, fontSize = 10.5.sp)
-                    Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(color = Hairline, thickness = 0.6.dp)
 
-                    // Slim format toggle + Tap to save aligned right above sizes
+                    // Video / MP3 toggle
                     if (!audioOnly) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(SubtleSurface)
-                                    .padding(2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                MiniToggleChip("Video", !isAudio) { vm.tab = 0 }
-                                MiniToggleChip("Audio MP3", isAudio) { vm.tab = 1 }
-                            }
-                            Spacer(Modifier.weight(1f))
-                            Text("Tap to save", color = Muted, fontSize = 10.sp)
+                            MiniToggleChip("Video", !isAudio) { vm.tab = 0 }
+                            MiniToggleChip("MP3", isAudio) { vm.tab = 1 }
                         }
                     } else {
                         Spacer(Modifier.height(8.dp))
@@ -616,21 +512,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
 
 @Composable
 private fun MiniToggleChip(text: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) Fg else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            color = if (selected) FgInv else Dim,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold
-        )
-    }
+    GPill(text, selected, small = true, onClick = onClick)
 }
 
 @Composable
@@ -725,8 +607,7 @@ private fun SavedJobRow(j: Job, ctx: Context, showDivider: Boolean) {
             ) {
                 Box(
                     modifier = Modifier
-                        .width(42.dp)
-                        .height(32.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(7.dp))
                         .background(SubtleSurface)
                 ) {

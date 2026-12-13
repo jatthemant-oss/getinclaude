@@ -82,7 +82,7 @@ class BrowserActivity : ComponentActivity() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                     request.url.scheme !in listOf("http", "https")
             }
-            loadUrl("https://www.google.com")
+            loadUrl(intent.getStringExtra("url") ?: "https://www.google.com")
         }
         setContent { Screen() }
     }

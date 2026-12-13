@@ -19,6 +19,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -674,6 +675,13 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 Engine.init(app)
             } catch (e: Exception) {
                 engineMsg = "Engine error: ${e.message}"
+                withContext(Dispatchers.Main) {
+                    if (autoStart) {
+                        autoStart = false
+                        error = engineMsg
+                        phase = Phase.ERROR
+                    }
+                }
                 return@launch
             }
             val now = System.currentTimeMillis()
@@ -685,11 +693,13 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 } catch (e: Exception) {
                 }
             }
-            engineReady = true
-            engineMsg = ""
-            if (autoStart) {
-                autoStart = false
-                analyze()
+            withContext(Dispatchers.Main) {
+                engineReady = true
+                engineMsg = ""
+                if (autoStart) {
+                    autoStart = false
+                    analyze()
+                }
             }
         }
     }
@@ -733,7 +743,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         error = ""
         viewTab = 0
         phase = Phase.IDLE
-        if (engineReady) analyze() else autoStart = true
+        analyze()
     }
 
     fun dismiss() {
@@ -758,6 +768,14 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         viewTab = 0
         phase = Phase.LOADING
         error = ""
+        if (!engineReady) {
+            // Engine tayyar hote hi fetching khud chalu hogi
+            if (engineMsg.startsWith("Engine error")) {
+                error = engineMsg
+                phase = Phase.ERROR
+            } else autoStart = true
+            return
+        }
         val my = ++seq
         viewModelScope.launch(Dispatchers.IO) {
             try {

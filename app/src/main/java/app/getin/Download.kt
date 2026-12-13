@@ -379,7 +379,7 @@ class DownloadService : Service() {
         lastPct = key
         val waiting = Queue.jobs.count { it.state == JobState.QUEUED }
         val text = job.status + (if (waiting > 0) " · +$waiting in queue" else "")
-        getSystemService(NotificationManager::class.java).notify(NID, notif(job.info.title, text, pct))
+        getSystemService(NotificationManager::class.java).notify(NID, notif(job.info.title, text, if (job.progress <= 0f) -1 else pct))
     }
 
     private fun buildRequest(job: Job, dir: File, safeFallback: Boolean): YoutubeDLRequest {
@@ -462,7 +462,7 @@ class DownloadService : Service() {
                 try {
                     dir.deleteRecursively()
                     dir.mkdirs()
-                    job.progress = 0.03f
+                    job.progress = 0f
                     job.status = if (attempt == 0) "Starting…" else "Retrying…"
                     update(job)
                     val req = buildRequest(job, dir, safeFallback = (attempt > 0))
@@ -471,7 +471,7 @@ class DownloadService : Service() {
                     var streamIdx = 0
                     var destCount = 0
                     var peakRaw = 0f
-                    var monoProgress = 0.03f
+                    var monoProgress = 0f
 
                     YoutubeDL.getInstance().execute(req, job.id) { p, _, line ->
                         val l = line ?: ""
@@ -498,9 +498,9 @@ class DownloadService : Service() {
                                 peakRaw = raw
                             }
                             val mapped = if (job.audio) {
-                                0.03f + raw * 0.85f
+                                raw * 0.88f
                             } else if (streamIdx == 0) {
-                                0.03f + raw * 0.79f
+                                raw * 0.82f
                             } else {
                                 0.82f + raw * 0.13f
                             }

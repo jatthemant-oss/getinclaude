@@ -384,14 +384,14 @@ private fun NowView(vm: MainVM, ctx: Context) {
                     Spacer(Modifier.height(48.dp))
                     Row {
                         Text(
-                            text = if (!vm.engineReady) "Preparing…" else "Drop link",
+                            text = "Drop link",
                             color = Fg,
                             fontSize = 30.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-1).sp,
                             modifier = Modifier.alignByBaseline()
                         )
-                        if (vm.engineReady) Text(
+                        Text(
                             ".", color = Ok, fontSize = 30.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.alignByBaseline()
                         )
@@ -422,7 +422,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
                                 textStyle = TextStyle(color = Fg, fontSize = 13.sp),
                                 cursorBrush = SolidColor(Fg),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                                keyboardActions = KeyboardActions(onGo = { if (vm.engineReady) vm.analyze() }),
+                                keyboardActions = KeyboardActions(onGo = { vm.analyze() }),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -432,12 +432,12 @@ private fun NowView(vm: MainVM, ctx: Context) {
                         if (vm.url.isBlank()) {
                             Text(
                                 text = "Paste",
-                                color = if (vm.engineReady) Fg else Muted,
+                                color = Fg,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .clickable(enabled = vm.engineReady) {
+                                    .clickable {
                                         val raw = clip.getText()?.text?.trim().orEmpty()
                                         val found = extractUrl(raw)
                                         if (found != null) {
@@ -467,12 +467,12 @@ private fun NowView(vm: MainVM, ctx: Context) {
                                 )
                                 Text(
                                     text = "Get →",
-                                    color = if (vm.engineReady) Fg else Muted,
+                                    color = Fg,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .clickable(enabled = vm.engineReady) { vm.analyze() }
+                                        .clickable { vm.analyze() }
                                         .padding(horizontal = 4.dp, vertical = 4.dp)
                                 )
                             }
@@ -505,6 +505,15 @@ private fun NowView(vm: MainVM, ctx: Context) {
                                 .padding(horizontal = 11.dp, vertical = 8.dp)
                         ) {
                             Text(vm.error, color = Err, fontSize = 11.sp, lineHeight = 15.sp)
+                        }
+                        val failedLink = extractUrl(vm.url)
+                        if (failedLink != null) {
+                            Spacer(Modifier.height(10.dp))
+                            Text("Is link se seedha nahi mila. Browser me kholo, video play karo, phir Files dabao.", color = Dim, fontSize = 11.sp)
+                            Spacer(Modifier.height(8.dp))
+                            SmallActionPill("Open in Browser ↗", Fg, FgInv) {
+                                ctx.startActivity(Intent(ctx, BrowserActivity::class.java).putExtra("url", failedLink))
+                            }
                         }
                     }
                 }
@@ -592,11 +601,18 @@ private fun SavedJobRow(j: Job, ctx: Context, showDivider: Boolean) {
         JobState.CANCELLED -> "${j.label} · Cancelled"
     }
     val smoothProgress by animateFloatAsState(
-        targetValue = j.progress.coerceIn(0.03f, 1f),
-        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        targetValue = j.progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 600, easing = LinearEasing),
         label = "dlProgress"
     )
-    val pctText = "${(smoothProgress * 100).toInt().coerceIn(0, 100)}%"
+    val starting = j.progress <= 0f
+    val sweep by rememberInfiniteTransition(label = "start").animateFloat(
+        initialValue = -0.3f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+        label = "sweep"
+    )
+    val pctText = if (starting) "…" else "${(smoothProgress * 100).toInt().coerceIn(0, 100)}%"
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -679,13 +695,26 @@ private fun SavedJobRow(j: Job, ctx: Context, showDivider: Boolean) {
                             .clip(RoundedCornerShape(50))
                             .background(Hairline)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(smoothProgress)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(50))
-                                .background(Fg)
-                        )
+                        if (starting) {
+                            BoxWithConstraints(Modifier.fillMaxSize()) {
+                                Box(
+                                    Modifier
+                                        .offset(x = maxWidth * sweep)
+                                        .width(maxWidth * 0.3f)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Fg)
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(smoothProgress)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Fg)
+                            )
+                        }
                     }
                     Text(
                         text = pctText,
@@ -703,7 +732,7 @@ private fun SavedJobRow(j: Job, ctx: Context, showDivider: Boolean) {
                     text = j.error,
                     color = Err,
                     fontSize = 10.5.sp,
-                    maxLines = 2,
+                    maxLines = 6,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -727,7 +756,6 @@ fun MinimalOledScreen(vm: MainVM) {
 
     val activeCount = Queue.jobs.count { it.state == JobState.RUNNING || it.state == JobState.QUEUED }
     val pillLabel = when {
-        !vm.engineReady -> "Preparing…"
         vm.engineMsg.contains("Updating") -> "Updating…"
         vm.engineMsg.contains("latest") -> "Latest ✓"
         vm.engineMsg.contains("updated") -> "Updated ✓"

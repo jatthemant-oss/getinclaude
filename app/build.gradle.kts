@@ -12,8 +12,8 @@ android {
         applicationId = "app.getin"
         minSdk = 29
         targetSdk = 34
-        versionCode = 3
-        versionName = "4.1"
+        versionCode = 4
+        versionName = "4.2"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 

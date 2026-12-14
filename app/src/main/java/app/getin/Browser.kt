@@ -20,7 +20,6 @@ import kotlinx.coroutines.withContext
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.webkit.*
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -122,8 +121,14 @@ class BrowserActivity : ComponentActivity() {
 
     private fun add(info: MediaInfo, v: VideoOpt?, a: AudioOpt?) {
         Queue.add(this, info, v == null, v, a)
-        Toast.makeText(this, "Added to queue. Check Saved.", Toast.LENGTH_SHORT).show()
         showList = false
+        // Seedha Saved tab par, jahan progress dikhta hai
+        startActivity(
+            android.content.Intent(this, MainActivity::class.java)
+                .putExtra("saved", true)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
+        finish()
     }
 
     private suspend fun load(target: String, isPage: Boolean): MediaInfo? {

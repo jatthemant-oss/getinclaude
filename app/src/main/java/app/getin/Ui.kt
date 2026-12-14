@@ -1,5 +1,8 @@
 package app.getin
 
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -255,7 +258,17 @@ internal fun MinimalQualityRow(label: String, sub: String, sizeText: String, sho
             Text(label, color = Fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.width(92.dp))
             Text(sub, color = Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
             Text(sizeText.ifEmpty { "—" }, color = Dim, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.width(68.dp), fontWeight = FontWeight.Bold)
-            Text("↓", color = Fg, fontSize = 14.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.End, modifier = Modifier.width(28.dp))
+            Box(Modifier.width(28.dp).padding(end = 5.dp), contentAlignment = Alignment.CenterEnd) {
+                Canvas(Modifier.size(width = 11.dp, height = 14.dp)) {
+                    fun line(x1: Float, y1: Float, x2: Float, y2: Float) = drawLine(
+                        Fg, Offset(x1.dp.toPx(), y1.dp.toPx()), Offset(x2.dp.toPx(), y2.dp.toPx()),
+                        1.9.dp.toPx(), StrokeCap.Round
+                    )
+                    line(5.5f, 1.5f, 5.5f, 12.5f)
+                    line(1.5f, 8.5f, 5.5f, 12.5f)
+                    line(9.5f, 8.5f, 5.5f, 12.5f)
+                }
+            }
         }
         if (showDivider) HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = Hairline, thickness = 0.6.dp)
     }

@@ -42,6 +42,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(i: Intent?) {
+        if (i?.getBooleanExtra("saved", false) == true) {
+            vm.viewTab = 1
+            vm.savedFilter = 0
+        }
         if (i?.action == Intent.ACTION_SEND) {
             val t = i.getStringExtra(Intent.EXTRA_TEXT)
             if (!t.isNullOrBlank()) vm.receiveShared(t)

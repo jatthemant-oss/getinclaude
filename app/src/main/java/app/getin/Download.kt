@@ -311,6 +311,67 @@ private fun embedMp3Id3(mp3File: File, title: String, artist: String, album: Str
     }
 }
 
+private fun fetchTo(url: String, out: File, headers: Map<String, String>) {
+    val c = URL(url).openConnection() as HttpURLConnection
+    try {
+        c.connectTimeout = 15000
+        c.readTimeout = 30000
+        for ((k, v) in headers) c.setRequestProperty(k, v)
+        if (c.responseCode !in 200..299) throw Exception("Download failed: HTTP ${c.responseCode}")
+        c.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
+    } finally {
+        c.disconnect()
+    }
+}
+
+// youtubedl-android ke saath aaya ffmpeg seedha chalate hain
+private fun ffmpeg(app: android.app.Application, args: List<String>) {
+    val base = File(app.noBackupFilesDir, "youtubedl-android/packages")
+    val pb = ProcessBuilder(listOf(File(app.applicationInfo.nativeLibraryDir, "libffmpeg.so").absolutePath, "-y") + args)
+        .redirectErrorStream(true)
+    pb.environment()["LD_LIBRARY_PATH"] = "$base/python/usr/lib:$base/ffmpeg/usr/lib"
+    val p = pb.start()
+    val log = p.inputStream.bufferedReader().readText()
+    if (p.waitFor() != 0) throw Exception(log.trim().lines().lastOrNull() ?: "ffmpeg failed")
+}
+
+// Photo story: JPG, photo + gaana wali MP4, ya sirf MP3
+private fun buildStory(app: android.app.Application, job: Job, dir: File): File {
+    val info = job.info
+    val tmp = File(dir, "in").apply { mkdirs() }
+    val name = "story [" + info.title.substringAfterLast(' ').filter { it.isDigit() } + "]"
+    val kind = job.video?.kind.orEmpty()
+    val jpg = File(if (kind == "photo") dir else tmp, "$name.jpg")
+    if (!job.audio) {
+        val raw = File(tmp, "photo.raw")
+        fetchTo(info.webUrl, raw, info.reqHeaders)
+        val bmp = BitmapFactory.decodeFile(raw.absolutePath) ?: throw Exception("Photo could not be read")
+        jpg.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        bmp.recycle()
+        if (kind == "photo") return jpg
+    }
+    val song = File(tmp, "music.m4a")
+    fetchTo(info.musicUrl, song, info.reqHeaders)
+    val cut = listOf("-ss", (info.musicStartMs / 1000.0).toString(), "-t", (info.musicMs / 1000.0).toString(), "-i", song.absolutePath)
+    if (job.audio) {
+        val mp3 = File(dir, "$name.mp3")
+        ffmpeg(app, cut + listOf("-vn", "-c:a", "libmp3lame", "-b:a", "192k", mp3.absolutePath))
+        return mp3
+    }
+    val mp4 = File(dir, "$name.mp4")
+    val input = listOf("-loop", "1", "-framerate", "10", "-i", jpg.absolutePath) + cut
+    val rest = listOf(
+        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-c:a", "aac", "-b:a", "192k",
+        "-t", (info.musicMs / 1000.0).toString(), "-shortest", "-movflags", "+faststart", mp4.absolutePath
+    )
+    try {
+        ffmpeg(app, input + listOf("-c:v", "libx264", "-tune", "stillimage") + rest)
+    } catch (e: Exception) {
+        ffmpeg(app, input + listOf("-c:v", "mpeg4", "-q:v", "3") + rest)
+    }
+    return mp4
+}
+
 class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
@@ -458,7 +519,16 @@ class DownloadService : Service() {
         try {
             Engine.init(app)
             var attempt = 0
-            while (true) {
+            val story = job.video?.kind?.isNotEmpty() == true || (job.audio && job.info.musicUrl.isNotEmpty())
+            if (story) {
+                dir.deleteRecursively()
+                dir.mkdirs()
+                job.status = "Preparing…"
+                update(job)
+                buildStory(app, job, dir)
+                if (job.cancelled) throw Exception("Cancelled")
+            }
+            while (!story) {
                 try {
                     dir.deleteRecursively()
                     dir.mkdirs()

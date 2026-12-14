@@ -167,6 +167,9 @@ class BrowserActivity : ComponentActivity() {
         val pageTarget = address.takeIf { isPopularLink(it) && it != failedPage }
         val target = pageTarget ?: stream
 
+        // Login ke baad story dobara try ho
+        LaunchedEffect(address) { if (address.contains("/accounts/")) failedPage = "" }
+
         LaunchedEffect(target) {
             info = null
             showList = false
@@ -268,7 +271,11 @@ class BrowserActivity : ComponentActivity() {
     @Composable
     private fun Sheet(info: MediaInfo, modifier: Modifier) {
         var mp3 by remember(info) { mutableStateOf(false) }
+        var photo by remember(info) { mutableStateOf(false) }
         val isAudio = mp3 || info.videos.isEmpty()
+        val hasPhoto = info.videos.any { it.kind == "photo" }
+        val hasVideo = info.videos.any { it.kind != "photo" }
+        val isPhoto = hasPhoto && !isAudio && (photo || !hasVideo)
         fun pick(v: VideoOpt?, a: AudioOpt?) = add(info, v, a)
         Column(
             modifier.fillMaxWidth().heightIn(max = 460.dp)
@@ -278,14 +285,15 @@ class BrowserActivity : ComponentActivity() {
         ) {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (info.videos.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MiniToggleChip("Video", !isAudio) { mp3 = false }
-                    MiniToggleChip("MP3", isAudio) { mp3 = true }
+                    if (hasVideo) MiniToggleChip("Video", !isAudio && !isPhoto) { mp3 = false; photo = false }
+                    if (hasPhoto) MiniToggleChip("Photo", isPhoto) { mp3 = false; photo = true }
+                    if (info.audios.isNotEmpty()) MiniToggleChip("MP3", isAudio) { mp3 = true }
                 }
                 Spacer(Modifier.weight(1f))
                 GPill("✕", false, small = true) { showList = false }
             }
             if (!isAudio) info.videos.forEachIndexed { i, v ->
-                MinimalQualityRow(v.label, v.tag, if (v.size > 0L) fmtSize(v.size) else "", i < info.videos.lastIndex) { pick(v, null) }
+                if ((v.kind == "photo") == isPhoto) MinimalQualityRow(v.label, v.tag, if (v.size > 0L) fmtSize(v.size) else "", !hasPhoto && i < info.videos.lastIndex) { pick(v, null) }
             } else info.audios.forEachIndexed { i, a ->
                 MinimalQualityRow(a.label, a.sub, if (a.size > 0L) fmtSize(a.size) else "", i < info.audios.lastIndex) { pick(null, a) }
             }

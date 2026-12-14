@@ -34,7 +34,8 @@ data class VideoOpt(
     val tag: String,
     val size: Long,
     val probeUrl: String = "",
-    val needsAudio: Boolean = false
+    val needsAudio: Boolean = false,
+    val kind: String = "" // "photo" ya "slide" (photo + gaana)
 )
 data class AudioOpt(val kbps: Int, val label: String, val sub: String, val size: Long = 0L)
 data class MediaInfo(
@@ -48,7 +49,10 @@ data class MediaInfo(
     val audios: List<AudioOpt>,
     val bestAudioUrl: String = "",
     val reqHeaders: Map<String, String> = emptyMap(),
-    val referer: String = ""
+    val referer: String = "",
+    val musicUrl: String = "",
+    val musicStartMs: Long = 0L,
+    val musicMs: Long = 0L
 )
 
 private fun js(o: JSONObject, k: String): String {
@@ -558,6 +562,7 @@ fun saveToMedia(
         "mp3" -> "audio/mpeg"
         "m4a" -> "audio/mp4"
         "mp4" -> "video/mp4"
+        "jpg" -> "image/jpeg"
         "webm" -> if (isAudio) "audio/webm" else "video/webm"
         else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
             ?: if (isAudio) "audio/mpeg" else "video/mp4"
@@ -565,18 +570,23 @@ fun saveToMedia(
     val cleanTitle = customTitle?.let { sanitizeFilename(it) }.orEmpty()
         .ifEmpty { "GetIn_${System.currentTimeMillis() / 1000L}" }
     val displayName = "$cleanTitle ${System.currentTimeMillis() % 1000000L}.$ext"
-    val targetUri = if (isAudio) {
+    val isImage = ext == "jpg"
+    val targetUri = if (isImage) {
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    } else if (isAudio) {
         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     } else {
         MediaStore.Video.Media.EXTERNAL_CONTENT_URI
     }
-    val relPath = if (isAudio) {
+    val relPath = if (isImage) {
+        Environment.DIRECTORY_PICTURES + "/GetIn"
+    } else if (isAudio) {
         Environment.DIRECTORY_MUSIC + "/GetIn"
     } else {
         Environment.DIRECTORY_MOVIES + "/GetIn"
     }
     val nowSec = System.currentTimeMillis() / 1000L
-    val durMs = extractDurationMs(f)
+    val durMs = if (isImage) 0L else extractDurationMs(f)
     val cleanArtist = artist?.trim().orEmpty().ifEmpty { "GetIn" }
 
     val values = ContentValues().apply {
@@ -646,7 +656,7 @@ fun saveToMedia(
 
 private val POPULAR = Regex(
     "^https?://(www\\.|m\\.)?((music\\.)?youtube\\.com/(watch\\?|shorts/|live/)|youtu\\.be/|" +
-        "instagram\\.com/([^/?]+/)?(reels?|p|tv)/|(x|twitter)\\.com/[^/]+/status/|" +
+        "instagram\\.com/stories/[^/?]+/\\d+|instagram\\.com/([^/?]+/)?(reels?|p|tv)/|(x|twitter)\\.com/[^/]+/status/|" +
         "facebook\\.com/(reel/|watch|share/[vr]/|[^/]+/videos/)|fb\\.watch/|" +
         "tiktok\\.com/(@[^/]+/video/|t/)|v[mt]\\.tiktok\\.com/)",
     RegexOption.IGNORE_CASE
@@ -654,7 +664,83 @@ private val POPULAR = Regex(
 
 fun isPopularLink(u: String): Boolean = POPULAR.containsMatchIn(u)
 
+private val IG_STORY = Regex("instagram\\.com/stories/(?!highlights/)[^/?]+/(\\d+)")
+
+// yt-dlp ka story extractor toota hai: WebView ke login cookie se seedha Instagram se maango
+private suspend fun fetchInstaStory(link: String, mediaId: String): MediaInfo {
+    val cookie = android.webkit.CookieManager.getInstance().getCookie("https://www.instagram.com").orEmpty()
+    check(cookie.contains("sessionid=")) { "Instagram login needed" }
+    val ua = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    val item = withContext(Dispatchers.IO) {
+        val c = URL("https://www.instagram.com/api/v1/media/$mediaId/info/").openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 10_000
+            c.readTimeout = 10_000
+            c.instanceFollowRedirects = false
+            c.setRequestProperty("Cookie", cookie)
+            c.setRequestProperty("User-Agent", ua)
+            c.setRequestProperty("X-IG-App-ID", "936619743392459")
+            c.setRequestProperty("Referer", "https://www.instagram.com/")
+            check(c.responseCode == 200) { "Instagram ${c.responseCode}" }
+            JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("items").getJSONObject(0)
+        } finally {
+            c.disconnect()
+        }
+    }
+    val versions = item.optJSONArray("video_versions")
+    if (versions == null || versions.length() == 0) return photoStory(item, mediaId, ua)
+    val list = (0 until versions.length()).map { versions.getJSONObject(it) }
+        .sortedByDescending { it.optInt("width") }
+        .distinctBy { it.optInt("width") }
+    val best = list.first().getString("url")
+    val user = item.optJSONObject("user")?.optString("username").orEmpty()
+    return MediaInfo(
+        webUrl = best,
+        title = "Instagram story $user $mediaId",
+        uploader = user,
+        thumb = item.optJSONObject("image_versions2")?.optJSONArray("candidates")?.optJSONObject(0)?.optString("url"),
+        duration = item.optDouble("video_duration", 0.0).toInt(),
+        site = "Instagram",
+        videos = list.map { VideoOpt(0, "${it.optInt("width")}p", "Story", 0L, it.getString("url")) },
+        audios = listOf(AudioOpt(0, "Best MP3", "Story audio")),
+        bestAudioUrl = best,
+        reqHeaders = mapOf("User-Agent" to ua),
+        referer = "https://www.instagram.com/"
+    )
+}
+
+private fun photoStory(item: JSONObject, mediaId: String, ua: String): MediaInfo {
+    val photo = item.getJSONObject("image_versions2").getJSONArray("candidates").getJSONObject(0).getString("url")
+    val user = item.optJSONObject("user")?.optString("username").orEmpty()
+    val sticker = item.optJSONArray("story_music_stickers")?.optJSONObject(0)
+    val meta = item.optJSONObject("music_metadata")?.optJSONObject("music_info")
+    val asset = sticker?.optJSONObject("music_asset_info") ?: meta?.optJSONObject("music_asset_info")
+    val use = sticker?.optJSONObject("music_consumption_info") ?: meta?.optJSONObject("music_consumption_info")
+    val music = asset?.optString("progressive_download_url").orEmpty().takeIf { it.startsWith("http") }.orEmpty()
+    val start = use?.optLong("audio_asset_start_time_in_ms") ?: sticker?.optLong("audio_asset_start_time_in_ms") ?: 0L
+    val length = use?.optLong("overlap_duration_in_ms")?.takeIf { it > 0L } ?: 15_000L
+    val videos = mutableListOf<VideoOpt>()
+    if (music.isNotEmpty()) videos.add(VideoOpt(0, "Photo + Music", "MP4", 0L, kind = "slide"))
+    videos.add(VideoOpt(0, "Original", "JPG", 0L, photo, kind = "photo"))
+    return MediaInfo(
+        webUrl = photo,
+        title = "Instagram story $user $mediaId",
+        uploader = user,
+        thumb = photo,
+        duration = if (music.isNotEmpty()) (length / 1000L).toInt() else 0,
+        site = "Instagram",
+        videos = videos,
+        audios = if (music.isNotEmpty()) listOf(AudioOpt(0, "Best MP3", "Story music")) else emptyList(),
+        reqHeaders = mapOf("User-Agent" to ua),
+        referer = "https://www.instagram.com/",
+        musicUrl = music,
+        musicStartMs = start,
+        musicMs = length
+    )
+}
+
 suspend fun fetchInfo(link: String, headers: Map<String, String> = emptyMap()): MediaInfo {
+    IG_STORY.find(link)?.let { return enrichTrueSizes(fetchInstaStory(link, it.groupValues[1])) }
     val req = YoutubeDLRequest(link)
     req.addOption("-J")
     req.addOption("--no-playlist")

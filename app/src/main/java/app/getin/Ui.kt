@@ -352,14 +352,19 @@ private fun NowView(vm: MainVM, ctx: Context) {
                         }
                     }
 
-                    // Video / MP3 toggle
+                    val hasPhoto = info.videos.any { it.kind == "photo" }
+                    val hasVideo = info.videos.any { it.kind != "photo" }
+                    val isPhoto = hasPhoto && !isAudio && (vm.tab == 2 || !hasVideo)
+
+                    // Video / Photo / MP3 toggle
                     if (!audioOnly) {
                         Row(
                             Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            MiniToggleChip("Video", !isAudio) { vm.tab = 0 }
-                            MiniToggleChip("MP3", isAudio) { vm.tab = 1 }
+                            if (hasVideo) MiniToggleChip("Video", !isAudio && !isPhoto) { vm.tab = 0 }
+                            if (hasPhoto) MiniToggleChip("Photo", isPhoto) { vm.tab = 2 }
+                            if (info.audios.isNotEmpty()) MiniToggleChip("MP3", isAudio) { vm.tab = 1 }
                         }
                     } else {
                         Spacer(Modifier.height(8.dp))
@@ -368,11 +373,11 @@ private fun NowView(vm: MainVM, ctx: Context) {
                     // Pure borderless hairline quality rows directly on #000000
                     if (!isAudio) {
                         info.videos.forEachIndexed { idx, v ->
-                            MinimalQualityRow(
+                            if ((v.kind == "photo") == isPhoto) MinimalQualityRow(
                                 label = v.label,
                                 sub = v.tag,
                                 sizeText = if (v.size > 0L) fmtSize(v.size) else "",
-                                showDivider = idx < info.videos.lastIndex,
+                                showDivider = !hasPhoto && idx < info.videos.lastIndex,
                                 onClick = {
                                     vm.enqueueDirect(audio = false, index = idx)
                                     Toast.makeText(ctx, "Downloading ${v.label}", Toast.LENGTH_SHORT).show()

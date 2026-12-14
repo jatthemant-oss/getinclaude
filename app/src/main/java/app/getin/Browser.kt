@@ -1,6 +1,13 @@
 package app.getin
 
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -69,6 +76,9 @@ class BrowserActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Queue.load(this)
         web = WebView(this).apply {
+            layoutParams = android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            )
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.userAgentString = settings.userAgentString.replace("; wv", "")
@@ -123,13 +133,19 @@ class BrowserActivity : ComponentActivity() {
             runCatching { fetchInfo(target, if (isPage) emptyMap() else headers) }.getOrNull()
         }
         if (isPage) return got
+        val js = "(function(){var m=document.querySelector('meta[property=\"og:image\"]');return m?m.content:''})()"
+        val thumb = suspendCoroutine<String?> { c ->
+            web.evaluateJavascript(js) { r ->
+                c.resume(runCatching { JSONArray("[$r]").getString(0) }.getOrNull()?.takeIf { it.startsWith("http") })
+            }
+        }
         val host = android.net.Uri.parse(page).host.orEmpty()
         val base = got ?: MediaInfo(
             webUrl = target, title = title, uploader = host, thumb = null, duration = 0, site = "Web",
             videos = if (isAudioUrl(target)) emptyList() else listOf(VideoOpt(0, "Video", "Web", 0L, target)),
             audios = listOf(AudioOpt(0, "Best MP3", "Web")), bestAudioUrl = target
         )
-        return base.copy(title = title, uploader = host, reqHeaders = base.reqHeaders + headers, referer = page)
+        return base.copy(thumb = base.thumb ?: thumb, title = title, uploader = host, reqHeaders = base.reqHeaders + headers, referer = page)
     }
 
     @Composable
@@ -170,57 +186,115 @@ class BrowserActivity : ComponentActivity() {
             address.contains("google.") -> ""
             else -> "▶ Play the video once"
         }
+        val shake = remember { Animatable(0f) }
+        LaunchedEffect(info) {
+            if (info != null) for (angle in listOf(-14f, 12f, -8f, 5f, 0f)) shake.animateTo(angle, tween(110))
+        }
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Pill("✕") { finish() }
-                BasicTextField(
-                    value = typed, onValueChange = { typed = it }, singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                    cursorBrush = SolidColor(Color.White),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { go(typed) }),
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
-                )
-                Pill("↻") { web.reload() }
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(50)).background(Color(0xFF141417))
+                        .border(1.dp, Color(0xFF2A2A30), RoundedCornerShape(50)).padding(start = 16.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BasicTextField(
+                        value = typed, onValueChange = { typed = it }, singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                        cursorBrush = SolidColor(Color.White),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { go(typed) }),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("↻", color = Color.White, fontSize = 18.sp,
+                        modifier = Modifier.clip(CircleShape).clickable { web.reload() }.padding(horizontal = 10.dp, vertical = 4.dp))
+                }
             }
             HorizontalLine()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
-                Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                val ready = info
+                if (showList && ready != null) {
+                    Sheet(ready, Modifier.align(Alignment.BottomCenter))
+                } else Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (label.isNotEmpty()) {
                         Text(
-                            label, color = Color.Black, fontSize = 12.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White)
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                            label, color = Color.White, fontSize = 12.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF0B0B0D))
+                                .border(1.dp, Color(0xFF2A2A30), RoundedCornerShape(50))
+                                .padding(horizontal = 13.dp, vertical = 8.dp)
                         )
                         Spacer(Modifier.width(10.dp))
                     }
                     Box(
-                        Modifier.size(56.dp).clip(CircleShape)
-                            .background(if (info != null) Color(0xFFFF3B3B) else Color(0xFF52525B))
-                            .clickable(enabled = info != null) { showList = !showList },
+                        Modifier.size(60.dp).graphicsLayer { rotationZ = shake.value; alpha = if (ready != null) 1f else 0.75f }
+                            .clip(CircleShape)
+                            .background(if (ready != null) Color.White else Color(0xFF27272A))
+                            .clickable(enabled = ready != null) { showList = true },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (target != null && info == null) CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
-                        else Text("↓", color = Color.White, fontSize = 24.sp)
+                        if (target != null && ready == null) CircularProgressIndicator(Modifier.size(54.dp), color = Color.White, strokeWidth = 2.dp)
+                        Text("↓", color = if (ready != null) Color.Black else Color(0xFFA1A1AA), fontSize = 26.sp)
                     }
-                }
-            }
-            val ready = info
-            if (showList && ready != null) {
-                LazyColumn(Modifier.heightIn(max = 280.dp).padding(horizontal = 14.dp)) {
-                    items(ready.videos) { v -> QualityRow(v.label, v.size) { add(ready, v, null) } }
-                    items(ready.audios) { a -> QualityRow("Audio · " + a.label, a.size) { add(ready, null, a) } }
                 }
             }
         }
     }
 
+    // Fetch result jaisa hi look
     @Composable
-    private fun QualityRow(label: String, size: Long, onClick: () -> Unit) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 13.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = Color.White, fontSize = 13.sp)
-            Text((if (size > 0L) fmtSize(size) + "  " else "") + "↓", color = Dim, fontSize = 12.sp)
+    private fun Sheet(info: MediaInfo, modifier: Modifier) {
+        var name by remember(info) { mutableStateOf(info.title) }
+        var editing by remember(info) { mutableStateOf(false) }
+        var mp3 by remember(info) { mutableStateOf(false) }
+        val isAudio = mp3 || info.videos.isEmpty()
+        fun pick(v: VideoOpt?, a: AudioOpt?) = add(info.copy(title = name.trim().ifEmpty { info.title }), v, a)
+        Column(
+            modifier.fillMaxWidth().heightIn(max = 460.dp)
+                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).background(Color.Black)
+                .border(1.dp, Color(0xFF2A2A30), RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                .verticalScroll(rememberScrollState()).padding(14.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().border(1.dp, Color(0xFF1E1E23), RoundedCornerShape(20.dp)).padding(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    GPill("✕", false, small = true) { showList = false }
+                }
+                Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(86.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF0B0B0D))) {
+                        if (info.thumb != null) AsyncImage(
+                            model = info.thumb, contentDescription = "Thumbnail",
+                            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        if (editing) BasicTextField(
+                            value = name, onValueChange = { name = it }, maxLines = 3,
+                            textStyle = TextStyle(color = Color.White, fontSize = 13.5.sp),
+                            cursorBrush = SolidColor(Color.White), modifier = Modifier.fillMaxWidth()
+                        ) else Text(name, color = Color.White, fontSize = 13.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOf(info.uploader, fmtDur(info.duration)).filter { it.isNotEmpty() }.joinToString(" · "),
+                            color = Dim, fontSize = 10.5.sp, maxLines = 1
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    GPill(if (editing) "Done" else "✎ Edit name", editing, small = true) { editing = !editing }
+                }
+            }
+            if (info.videos.isNotEmpty()) Row(
+                Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MiniToggleChip("Video", !isAudio) { mp3 = false }
+                MiniToggleChip("MP3", isAudio) { mp3 = true }
+            }
+            if (!isAudio) info.videos.forEachIndexed { i, v ->
+                MinimalQualityRow(v.label, v.tag, if (v.size > 0L) fmtSize(v.size) else "", i < info.videos.lastIndex) { pick(v, null) }
+            } else info.audios.forEachIndexed { i, a ->
+                MinimalQualityRow(a.label, a.sub, if (a.size > 0L) fmtSize(a.size) else "", i < info.audios.lastIndex) { pick(null, a) }
+            }
         }
     }
 

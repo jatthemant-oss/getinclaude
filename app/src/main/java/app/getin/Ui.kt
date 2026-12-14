@@ -133,7 +133,7 @@ fun GetInApp(vm: MainVM) {
 }
 
 @Composable
-private fun GPill(text: String, selected: Boolean, small: Boolean = false, color: Color = Fg, onClick: () -> Unit) {
+internal fun GPill(text: String, selected: Boolean, small: Boolean = false, color: Color = Fg, onClick: () -> Unit) {
     Box(
         Modifier.clip(RoundedCornerShape(50))
             .background(if (selected) Fg else Color.Transparent)
@@ -249,7 +249,7 @@ private fun GettingMinimalView(label: String, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun MinimalQualityRow(label: String, sub: String, sizeText: String, showDivider: Boolean, onClick: () -> Unit) {
+internal fun MinimalQualityRow(label: String, sub: String, sizeText: String, showDivider: Boolean, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = Fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.width(92.dp))
@@ -526,7 +526,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
 }
 
 @Composable
-private fun MiniToggleChip(text: String, selected: Boolean, onClick: () -> Unit) {
+internal fun MiniToggleChip(text: String, selected: Boolean, onClick: () -> Unit) {
     GPill(text, selected, small = true, onClick = onClick)
 }
 

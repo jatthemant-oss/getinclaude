@@ -22,6 +22,11 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (vm.browserLink != null) vm.dismiss()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return

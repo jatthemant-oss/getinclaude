@@ -4,6 +4,9 @@ import androidx.compose.material3.Text
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Canvas
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import androidx.compose.material3.CircularProgressIndicator
@@ -240,7 +243,16 @@ class BrowserActivity : ComponentActivity() {
                         contentAlignment = Alignment.Center
                     ) {
                         if (target != null && ready == null) CircularProgressIndicator(Modifier.size(62.dp), color = Color.White, strokeWidth = 4.dp)
-                        Text("↓", color = if (ready != null) Color.Black else Color(0xFFA1A1AA), fontSize = 32.sp, fontWeight = FontWeight.Black)
+                        val ink = if (ready != null) Color.Black else Color(0xFFA1A1AA)
+                        Canvas(Modifier.size(28.dp)) {
+                            val w = size.width
+                            fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
+                                drawLine(ink, Offset(w * x1, w * y1), Offset(w * x2, w * y2), 6.dp.toPx(), StrokeCap.Round)
+                            line(0.5f, 0.08f, 0.5f, 0.64f)
+                            line(0.22f, 0.38f, 0.5f, 0.66f)
+                            line(0.78f, 0.38f, 0.5f, 0.66f)
+                            line(0.18f, 0.92f, 0.82f, 0.92f)
+                        }
                     }
                 }
             }

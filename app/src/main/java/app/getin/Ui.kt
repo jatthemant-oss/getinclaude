@@ -220,7 +220,7 @@ private fun MicroPill(
             text = text,
             color = if (filled) FgInv else Dim,
             fontSize = 9.5.sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Bold
         )
     }
 }
@@ -253,9 +253,9 @@ internal fun MinimalQualityRow(label: String, sub: String, sizeText: String, sho
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = Fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.width(92.dp))
-            Text(sub, color = Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(sizeText.ifEmpty { "—" }, color = Dim, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.width(68.dp))
-            Text("↓", color = Fg, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(28.dp))
+            Text(sub, color = Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            Text(sizeText.ifEmpty { "—" }, color = Dim, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.width(68.dp), fontWeight = FontWeight.Bold)
+            Text("↓", color = Fg, fontSize = 14.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.End, modifier = Modifier.width(28.dp))
         }
         if (showDivider) HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = Hairline, thickness = 0.6.dp)
     }
@@ -279,7 +279,6 @@ private fun NowView(vm: MainVM, ctx: Context) {
                     if (link != null) {
                         delay(900)
                         ctx.startActivity(Intent(ctx, BrowserActivity::class.java).putExtra("url", link))
-                        vm.dismiss()
                     }
                 }
                 GettingMinimalView(if (link == null) "Fetching" else "Opening in browser…") { vm.dismiss() }
@@ -328,7 +327,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
                                 Spacer(Modifier.height(5.dp))
                                 Text(
                                     listOf(sub, if (info.duration > 0) dur else "").filter { it.isNotEmpty() }.joinToString(" · "),
-                                    color = Dim, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    color = Dim, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -420,7 +419,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
                                     color = Muted,
                                     fontSize = 13.sp,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold
                                 )
                             }
                             BasicTextField(
@@ -503,8 +502,8 @@ private fun NowView(vm: MainVM, ctx: Context) {
                             .padding(vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Browser", color = Dim, fontSize = 13.sp)
-                        Text("↗", color = Dim, fontSize = 14.sp)
+                        Text("Browser", color = Dim, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("↗", color = Dim, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
 
                     if (vm.phase == Phase.ERROR && vm.error.isNotEmpty()) {
@@ -562,7 +561,7 @@ private fun SavedView(vm: MainVM, ctx: Context) {
                     text = "Clear",
                     color = Dim,
                     fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .clickable { Queue.clearFinished() }
@@ -576,7 +575,7 @@ private fun SavedView(vm: MainVM, ctx: Context) {
                 text = "No saved files yet.",
                 color = Muted,
                 fontSize = 12.sp,
-                modifier = Modifier.padding(vertical = 24.dp)
+                modifier = Modifier.padding(vertical = 24.dp), fontWeight = FontWeight.Bold
             )
         } else {
             filtered.forEachIndexed { idx, job ->
@@ -660,7 +659,7 @@ private fun SavedJobRow(j: Job, ctx: Context, showDivider: Boolean) {
                         color = statusColor,
                         fontSize = 10.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold
                     )
                 }
 
@@ -819,7 +818,7 @@ fun MinimalOledScreen(vm: MainVM) {
                     text = pillLabel,
                     color = if (vm.engineReady) Fg else Muted,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold
                 )
             }
         }

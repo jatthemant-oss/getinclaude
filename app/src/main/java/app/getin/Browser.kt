@@ -4,8 +4,6 @@ import androidx.compose.material3.Text
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import coil.compose.AsyncImage
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -184,7 +183,7 @@ class BrowserActivity : ComponentActivity() {
         val label = when {
             target != null -> hint
             address.contains("google.") -> ""
-            else -> "▶ Play the video once"
+            else -> "▶ Play the video once to activate download"
         }
         val shake = remember { Animatable(0f) }
         LaunchedEffect(info) {
@@ -217,25 +216,31 @@ class BrowserActivity : ComponentActivity() {
                 val ready = info
                 if (showList && ready != null) {
                     Sheet(ready, Modifier.align(Alignment.BottomCenter))
-                } else Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                } else Row(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 90.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (label.isNotEmpty()) {
+                        val pill = RoundedCornerShape(50)
                         Text(
-                            label, color = Color.White, fontSize = 12.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF0B0B0D))
-                                .border(1.dp, Color(0xFF2A2A30), RoundedCornerShape(50))
-                                .padding(horizontal = 13.dp, vertical = 8.dp)
+                            label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f, fill = false)
+                                .clip(pill).background(Color.White).padding(1.5.dp)
+                                .clip(pill).background(Color.Black).padding(2.5.dp)
+                                .clip(pill).background(Color(0xFF0B0B0D))
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                     }
                     Box(
-                        Modifier.size(60.dp).graphicsLayer { rotationZ = shake.value; alpha = if (ready != null) 1f else 0.75f }
+                        Modifier.size(84.dp).graphicsLayer { rotationZ = shake.value }
+                            .clip(CircleShape).background(Color.White).padding(4.dp)
+                            .clip(CircleShape).background(Color.Black).padding(5.dp)
                             .clip(CircleShape)
                             .background(if (ready != null) Color.White else Color(0xFF27272A))
+                            .border(5.dp, if (ready != null) Color.White else Color(0xFF3F3F46), CircleShape)
                             .clickable(enabled = ready != null) { showList = true },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (target != null && ready == null) CircularProgressIndicator(Modifier.size(54.dp), color = Color.White, strokeWidth = 2.dp)
-                        Text("↓", color = if (ready != null) Color.Black else Color(0xFFA1A1AA), fontSize = 26.sp)
+                        if (target != null && ready == null) CircularProgressIndicator(Modifier.size(62.dp), color = Color.White, strokeWidth = 4.dp)
+                        Text("↓", color = if (ready != null) Color.Black else Color(0xFFA1A1AA), fontSize = 32.sp, fontWeight = FontWeight.Black)
                     }
                 }
             }
@@ -245,50 +250,22 @@ class BrowserActivity : ComponentActivity() {
     // Fetch result jaisa hi look
     @Composable
     private fun Sheet(info: MediaInfo, modifier: Modifier) {
-        var name by remember(info) { mutableStateOf(info.title) }
-        var editing by remember(info) { mutableStateOf(false) }
         var mp3 by remember(info) { mutableStateOf(false) }
         val isAudio = mp3 || info.videos.isEmpty()
-        fun pick(v: VideoOpt?, a: AudioOpt?) = add(info.copy(title = name.trim().ifEmpty { info.title }), v, a)
+        fun pick(v: VideoOpt?, a: AudioOpt?) = add(info, v, a)
         Column(
             modifier.fillMaxWidth().heightIn(max = 460.dp)
                 .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).background(Color.Black)
                 .border(1.dp, Color(0xFF2A2A30), RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                 .verticalScroll(rememberScrollState()).padding(14.dp)
         ) {
-            Column(Modifier.fillMaxWidth().border(1.dp, Color(0xFF1E1E23), RoundedCornerShape(20.dp)).padding(12.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    GPill("✕", false, small = true) { showList = false }
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (info.videos.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MiniToggleChip("Video", !isAudio) { mp3 = false }
+                    MiniToggleChip("MP3", isAudio) { mp3 = true }
                 }
-                Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(86.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF0B0B0D))) {
-                        if (info.thumb != null) AsyncImage(
-                            model = info.thumb, contentDescription = "Thumbnail",
-                            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        if (editing) BasicTextField(
-                            value = name, onValueChange = { name = it }, maxLines = 3,
-                            textStyle = TextStyle(color = Color.White, fontSize = 13.5.sp),
-                            cursorBrush = SolidColor(Color.White), modifier = Modifier.fillMaxWidth()
-                        ) else Text(name, color = Color.White, fontSize = 13.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            listOf(info.uploader, fmtDur(info.duration)).filter { it.isNotEmpty() }.joinToString(" · "),
-                            color = Dim, fontSize = 10.5.sp, maxLines = 1
-                        )
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    GPill(if (editing) "Done" else "✎ Edit name", editing, small = true) { editing = !editing }
-                }
-            }
-            if (info.videos.isNotEmpty()) Row(
-                Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                MiniToggleChip("Video", !isAudio) { mp3 = false }
-                MiniToggleChip("MP3", isAudio) { mp3 = true }
+                Spacer(Modifier.weight(1f))
+                GPill("✕", false, small = true) { showList = false }
             }
             if (!isAudio) info.videos.forEachIndexed { i, v ->
                 MinimalQualityRow(v.label, v.tag, if (v.size > 0L) fmtSize(v.size) else "", i < info.videos.lastIndex) { pick(v, null) }

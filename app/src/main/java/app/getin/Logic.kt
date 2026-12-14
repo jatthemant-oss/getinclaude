@@ -598,7 +598,7 @@ fun saveToMedia(
         }
     }
     val uri = ctx.contentResolver.insert(targetUri, values)
-        ?: throw Exception("Save nahi ho paya")
+        ?: throw Exception("Could not save the file")
     try {
         ctx.contentResolver.openOutputStream(uri)?.use { out ->
             f.inputStream().use { it.copyTo(out) }
@@ -644,6 +644,42 @@ fun saveToMedia(
     return Pair(uri, mime)
 }
 
+private val POPULAR = Regex(
+    "^https?://(www\\.|m\\.)?((music\\.)?youtube\\.com/(watch\\?|shorts/|live/)|youtu\\.be/|" +
+        "instagram\\.com/([^/?]+/)?(reels?|p|tv)/|(x|twitter)\\.com/[^/]+/status/|" +
+        "facebook\\.com/(reel/|watch|share/[vr]/|[^/]+/videos/)|fb\\.watch/|" +
+        "tiktok\\.com/(@[^/]+/video/|t/)|v[mt]\\.tiktok\\.com/)",
+    RegexOption.IGNORE_CASE
+)
+
+fun isPopularLink(u: String): Boolean = POPULAR.containsMatchIn(u)
+
+suspend fun fetchInfo(link: String, headers: Map<String, String> = emptyMap()): MediaInfo {
+    val req = YoutubeDLRequest(link)
+    req.addOption("-J")
+    req.addOption("--no-playlist")
+    req.addOption("--no-warnings")
+    req.addOption("--no-check-certificates")
+    req.addOption("--geo-bypass")
+    req.addOption("--extractor-retries", "3")
+    req.addOption("--socket-timeout", "25")
+    headers["Referer"]?.let { req.addOption("--referer", it) }
+    headers["User-Agent"]?.let { req.addOption("--user-agent", it) }
+    headers["Cookie"]?.let { req.addOption("--add-header", "Cookie:$it") }
+    val parsed = try {
+        parseInfo(YoutubeDL.getInstance().execute(req).out, link)
+    } catch (e: Exception) {
+        sniffWebpageMedia(link) ?: throw e
+    }
+    return enrichTrueSizes(parsed)
+}
+
+private fun isOnline(ctx: Context): Boolean {
+    val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+    return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}
+
 fun cleanErr(m: String?): String {
     val msg = m ?: "Unknown error"
     val line = msg.lines().lastOrNull { it.contains("ERROR") }
@@ -661,6 +697,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     var viewTab by mutableIntStateOf(0)      // 0 = Ready/Now, 1 = Saved
     var savedFilter by mutableIntStateOf(0)  // 0 = All, 1 = Video, 2 = MP3
     var error by mutableStateOf("")
+    var browserLink by mutableStateOf<String?>(null)
     var engineReady by mutableStateOf(false)
     var engineMsg by mutableStateOf("Preparing engine…")
     private var updating = false
@@ -749,6 +786,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     fun dismiss() {
         seq++
         autoStart = false
+        browserLink = null
         url = ""
         info = null
         customTitle = ""
@@ -768,6 +806,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         viewTab = 0
         phase = Phase.LOADING
         error = ""
+        browserLink = null
         if (!engineReady) {
             // Engine tayyar hote hi fetching khud chalu hogi
             if (engineMsg.startsWith("Engine error")) {
@@ -777,34 +816,34 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             return
         }
         val my = ++seq
+        // Slow ya fail: error dikhane ke bajay browser
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(if (isPopularLink(link)) 40_000L else 10_000L)
+            if (my == seq && phase == Phase.LOADING) fallBack(link)
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val req = YoutubeDLRequest(link)
-                req.addOption("-J")
-                req.addOption("--no-playlist")
-                req.addOption("--no-warnings")
-                req.addOption("--no-check-certificates")
-                req.addOption("--geo-bypass")
-                req.addOption("--extractor-retries", "3")
-                req.addOption("--socket-timeout", "25")
-                val parsed = try {
-                    val resp = YoutubeDL.getInstance().execute(req)
-                    parseInfo(resp.out, link)
-                } catch (ytErr: Exception) {
-                    sniffWebpageMedia(link) ?: throw ytErr
+            val result = runCatching { fetchInfo(link) }
+            withContext(Dispatchers.Main) {
+                if (my != seq) return@withContext
+                val mi = result.getOrNull()
+                if (mi == null) fallBack(link) else {
+                    tab = if (mi.videos.isEmpty()) 1 else 0
+                    info = mi
+                    customTitle = mi.title
+                    editingTitle = false
+                    phase = Phase.READY
                 }
-                val mi = enrichTrueSizes(parsed)
-                if (my != seq) return@launch
-                tab = if (mi.videos.isEmpty()) 1 else 0
-                info = mi
-                customTitle = mi.title
-                editingTitle = false
-                phase = Phase.READY
-            } catch (e: Exception) {
-                if (my != seq) return@launch
-                error = cleanErr(e.message)
-                phase = Phase.ERROR
             }
+        }
+    }
+
+    private fun fallBack(link: String) {
+        seq++
+        if (isOnline(app)) {
+            browserLink = link
+        } else {
+            error = "No internet connection"
+            phase = Phase.ERROR
         }
     }
 

@@ -1,12 +1,15 @@
 package app.getin
 
 import androidx.compose.material3.Text
-import androidx.compose.runtime.produceState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.os.Bundle
 import android.webkit.*
 import android.widget.Toast
@@ -54,8 +57,11 @@ class BrowserActivity : ComponentActivity() {
 
     private fun addMedia(u: String) {
         if (!u.startsWith("http") || u.contains("bytestart=")) return
+        // Alag folder ki nayi manifest = user ne doosra video chalaya
+        val first = found.lastOrNull { isManifest(it) }
+        if (first != null && isManifest(u) && !u.substringBefore('?').startsWith(first.substringBefore('?').substringBeforeLast('/'))) found.clear()
         if (u !in found) found.add(0, u)
-        if (found.size > 25) found.removeAt(found.lastIndex)
+        if (found.size > 25) found.removeAt(0) // master (aakhri) bacha rahe
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -71,6 +77,10 @@ class BrowserActivity : ComponentActivity() {
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     found.clear()
+                    address = url
+                }
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    if (url.substringBefore('#') != address.substringBefore('#')) found.clear()
                     address = url
                 }
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -98,52 +108,67 @@ class BrowserActivity : ComponentActivity() {
         )
     }
 
-    private fun openList() {
-        val js = "(function(){return Array.from(document.querySelectorAll('video,audio,source'))" +
-            ".map(function(e){return e.currentSrc||e.src}).filter(Boolean)})()"
-        web.evaluateJavascript(js) { r ->
-            runCatching { JSONArray(r).let { a -> for (i in 0 until a.length()) addMedia(a.getString(i)) } }
-            showList = true
-        }
+    private fun add(info: MediaInfo, v: VideoOpt?, a: AudioOpt?) {
+        Queue.add(this, info, v == null, v, a)
+        Toast.makeText(this, "Added to queue. Check Saved.", Toast.LENGTH_SHORT).show()
+        showList = false
     }
 
-    private fun download(media: String, audio: Boolean) {
-        val page = web.url ?: return
+    private suspend fun load(target: String, isPage: Boolean): MediaInfo? {
+        val page = web.url ?: return null
         val title = web.title?.takeIf { it.isNotBlank() } ?: "Web media"
-        val headers = mutableMapOf("User-Agent" to web.settings.userAgentString)
-        CookieManager.getInstance().getCookie(media)?.let { headers["Cookie"] = it }
-        val js = "(function(){var m=document.querySelector('meta[property=\"og:image\"]');return m?m.content:''})()"
-        web.evaluateJavascript(js) { r ->
-            val thumb = runCatching { JSONArray("[$r]").getString(0) }.getOrNull()?.takeIf { it.startsWith("http") }
-            val v = VideoOpt(0, "Video", "Web", 0L, media)
-            val a = AudioOpt(0, "Best MP3", "Web")
-            val info = MediaInfo(
-                webUrl = media, title = title, uploader = android.net.Uri.parse(page).host.orEmpty(),
-                thumb = thumb, duration = 0, site = "Web", videos = listOf(v), audios = listOf(a),
-                bestAudioUrl = media, reqHeaders = headers, referer = page
-            )
-            Queue.add(this, info, audio, if (audio) null else v, if (audio) a else null)
-            Toast.makeText(this, "Added to queue. Check Saved.", Toast.LENGTH_SHORT).show()
+        val headers = mutableMapOf("User-Agent" to web.settings.userAgentString, "Referer" to page)
+        CookieManager.getInstance().getCookie(target)?.let { headers["Cookie"] = it }
+        val got = withContext(Dispatchers.IO) {
+            runCatching { fetchInfo(target, if (isPage) emptyMap() else headers) }.getOrNull()
         }
-    }
-
-    // YouTube / Instagram jaisi sites: page link normal GetIn flow me bhejo
-    private fun sendPage() {
-        val u = web.url ?: return
-        startActivity(
-            Intent(this, MainActivity::class.java).setAction(Intent.ACTION_SEND)
-                .putExtra(Intent.EXTRA_TEXT, u)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (isPage) return got
+        val host = android.net.Uri.parse(page).host.orEmpty()
+        val base = got ?: MediaInfo(
+            webUrl = target, title = title, uploader = host, thumb = null, duration = 0, site = "Web",
+            videos = if (isAudioUrl(target)) emptyList() else listOf(VideoOpt(0, "Video", "Web", 0L, target)),
+            audios = listOf(AudioOpt(0, "Best MP3", "Web")), bestAudioUrl = target
         )
-        finish()
+        return base.copy(title = title, uploader = host, reqHeaders = base.reqHeaders + headers, referer = page)
     }
 
     @Composable
     private fun Screen() {
-        val ua = remember { web.settings.userAgentString }
         var typed by remember(address) { mutableStateOf(address) }
+        var info by remember { mutableStateOf<MediaInfo?>(null) }
+        var failedPage by remember { mutableStateOf("") }
+        var hint by remember { mutableStateOf("") }
+        val haptic = LocalHapticFeedback.current
+        // Master playlist pehle load hoti hai, aur list me sabse aakhir me hoti hai
+        val stream = found.lastOrNull { isManifest(it) } ?: found.lastOrNull { isVideoUrl(it) } ?: found.lastOrNull()
+        val pageTarget = address.takeIf { isPopularLink(it) && it != failedPage }
+        val target = pageTarget ?: stream
+
+        LaunchedEffect(target) {
+            info = null
+            showList = false
+            if (target == null) return@LaunchedEffect
+            hint = "Getting qualities…"
+            delay(1200)
+            val isPage = target == pageTarget
+            val r = load(target, isPage)
+            if (r == null) {
+                if (isPage) failedPage = target
+                return@LaunchedEffect
+            }
+            info = r
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            hint = "Ready ✓"
+            delay(2000)
+            hint = ""
+        }
         BackHandler {
             if (showList) showList = false else if (web.canGoBack()) web.goBack() else finish()
+        }
+        val label = when {
+            target != null -> hint
+            address.contains("google.") -> ""
+            else -> "▶ Play the video once"
         }
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -159,41 +184,47 @@ class BrowserActivity : ComponentActivity() {
                 Pill("↻") { web.reload() }
             }
             HorizontalLine()
-            AndroidView(factory = { web }, modifier = Modifier.weight(1f).fillMaxWidth())
-            if (showList) {
-                LazyColumn(Modifier.heightIn(max = 260.dp).padding(horizontal = 14.dp)) {
-                    if (found.isEmpty()) item {
-                        Text("No files found. Play the video, or tap Get all formats.", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
+                Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (label.isNotEmpty()) {
+                        Text(
+                            label, color = Color.Black, fontSize = 12.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
                     }
-                    items(found.toList()) { u ->
-                        Column(Modifier.padding(vertical = 7.dp)) {
-                            Text(u.substringBefore('?').substringAfterLast('/'), color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val size by produceState(-1L, u) {
-                                value = withContext(Dispatchers.IO) {
-                                    val h = mutableMapOf("User-Agent" to ua, "Referer" to address)
-                                    CookieManager.getInstance().getCookie(u)?.let { h["Cookie"] = it }
-                                    probeContentLength(u, h)
-                                }
-                            }
-                            val ext = u.substringBefore('?').substringAfterLast('.').uppercase()
-                            Text(
-                                ext + " · " + when { size < 0L -> "checking size…"; size == 0L -> "size unknown"; else -> fmtSize(size) },
-                                color = Dim, fontSize = 11.sp
-                            )
-                            Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (!isAudioUrl(u)) Pill("Video") { download(u, false) }
-                                Pill("MP3") { download(u, true) }
-                            }
-                        }
+                    Box(
+                        Modifier.size(56.dp).clip(CircleShape)
+                            .background(if (info != null) Color(0xFFFF3B3B) else Color(0xFF52525B))
+                            .clickable(enabled = info != null) { showList = !showList },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (target != null && info == null) CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Text("↓", color = Color.White, fontSize = 24.sp)
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Pill("Files (${found.size})") { if (showList) showList = false else openList() }
-                Pill("Get all formats", filled = true) { sendPage() }
+            val ready = info
+            if (showList && ready != null) {
+                LazyColumn(Modifier.heightIn(max = 280.dp).padding(horizontal = 14.dp)) {
+                    items(ready.videos) { v -> QualityRow(v.label, v.size) { add(ready, v, null) } }
+                    items(ready.audios) { a -> QualityRow("Audio · " + a.label, a.size) { add(ready, null, a) } }
+                }
             }
         }
     }
+
+    @Composable
+    private fun QualityRow(label: String, size: Long, onClick: () -> Unit) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 13.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, color = Color.White, fontSize = 13.sp)
+            Text((if (size > 0L) fmtSize(size) + "  " else "") + "↓", color = Dim, fontSize = 12.sp)
+        }
+    }
+
+    private fun isManifest(u: String) = u.substringBefore('?').let { it.endsWith(".m3u8") || it.endsWith(".mpd") }
 
     @Composable
     private fun HorizontalLine() = Box(Modifier.fillMaxWidth().height(1.dp).background(Line))

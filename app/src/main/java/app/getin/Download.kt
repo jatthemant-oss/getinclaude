@@ -523,7 +523,7 @@ class DownloadService : Service() {
             val f = dir.listFiles()
                 ?.filter { it.isFile && it.extension.lowercase() !in listOf("part", "ytdl", "json", "tmp", "temp") }
                 ?.maxByOrNull { it.lastModified() }
-                ?: throw Exception("Output file nahi mili")
+                ?: throw Exception("Output file not found")
             job.progress = maxOf(job.progress, 0.98f)
             job.status = "Downloading 98%"
             update(job)

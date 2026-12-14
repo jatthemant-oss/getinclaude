@@ -89,7 +89,7 @@ fun openUri(ctx: Context, uri: Uri, mime: String) {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         )
     } catch (e: Exception) {
-        Toast.makeText(ctx, "Open nahi ho paya — Movies/GetIn ya Music/GetIn me dekho", Toast.LENGTH_LONG).show()
+        Toast.makeText(ctx, "Could not open. Check Movies/GetIn or Music/GetIn", Toast.LENGTH_LONG).show()
     }
 }
 
@@ -238,9 +238,9 @@ private fun SwipeBar() {
 }
 
 @Composable
-private fun GettingMinimalView(onCancel: () -> Unit) {
+private fun GettingMinimalView(label: String, onCancel: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Fetching", color = Fg, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Fg, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(18.dp))
         SwipeBar()
         Spacer(Modifier.height(24.dp))
@@ -274,7 +274,15 @@ private fun NowView(vm: MainVM, ctx: Context) {
     ) {
         when (vm.phase) {
             Phase.LOADING -> {
-                GettingMinimalView { vm.dismiss() }
+                val link = vm.browserLink
+                LaunchedEffect(link) {
+                    if (link != null) {
+                        delay(900)
+                        ctx.startActivity(Intent(ctx, BrowserActivity::class.java).putExtra("url", link))
+                        vm.dismiss()
+                    }
+                }
+                GettingMinimalView(if (link == null) "Fetching" else "Opening in browser…") { vm.dismiss() }
             }
 
             Phase.READY -> {
@@ -487,7 +495,11 @@ private fun NowView(vm: MainVM, ctx: Context) {
                     Spacer(Modifier.height(96.dp))
                     Row(
                         Modifier.fillMaxWidth()
-                            .clickable { ctx.startActivity(Intent(ctx, BrowserActivity::class.java)) }
+                            .clickable {
+                                val i = Intent(ctx, BrowserActivity::class.java)
+                                extractUrl(vm.url)?.let { i.putExtra("url", it) }
+                                ctx.startActivity(i)
+                            }
                             .padding(vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -505,15 +517,6 @@ private fun NowView(vm: MainVM, ctx: Context) {
                                 .padding(horizontal = 11.dp, vertical = 8.dp)
                         ) {
                             Text(vm.error, color = Err, fontSize = 11.sp, lineHeight = 15.sp)
-                        }
-                        val failedLink = extractUrl(vm.url)
-                        if (failedLink != null) {
-                            Spacer(Modifier.height(10.dp))
-                            Text("Is link se seedha nahi mila. Browser me kholo, video play karo, phir Files dabao.", color = Dim, fontSize = 11.sp)
-                            Spacer(Modifier.height(8.dp))
-                            SmallActionPill("Open in Browser ↗", Fg, FgInv) {
-                                ctx.startActivity(Intent(ctx, BrowserActivity::class.java).putExtra("url", failedLink))
-                            }
                         }
                     }
                 }

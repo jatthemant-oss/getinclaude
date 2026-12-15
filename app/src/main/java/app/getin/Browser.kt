@@ -131,13 +131,18 @@ class BrowserActivity : ComponentActivity() {
         finish()
     }
 
+    private var lastError = ""
+
     private suspend fun load(target: String, isPage: Boolean): MediaInfo? {
         val page = web.url ?: return null
         val title = web.title?.takeIf { it.isNotBlank() } ?: "Web media"
         val headers = mutableMapOf("User-Agent" to web.settings.userAgentString, "Referer" to page)
         CookieManager.getInstance().getCookie(target)?.let { headers["Cookie"] = it }
         val got = withContext(Dispatchers.IO) {
-            runCatching { fetchInfo(target, if (isPage) emptyMap() else headers) }.getOrNull()
+            runCatching {
+                val story = target.contains("/stories/") && target.contains("instagram.com")
+                fetchInfo(target, if (!isPage) headers else if (story) mapOf("User-Agent" to headers.getValue("User-Agent")) else emptyMap())
+            }.onFailure { lastError = it.message.orEmpty() }.getOrNull()
         }
         if (isPage) return got
         val js = "(function(){var m=document.querySelector('meta[property=\"og:image\"]');return m?m.content:''})()"
@@ -202,7 +207,7 @@ class BrowserActivity : ComponentActivity() {
             val r = load(picked, true)
             busy = false
             if (r == null) {
-                storyHint = "Couldn't get it. Tap again"
+                storyHint = "Failed: " + lastError.take(60).ifEmpty { "unknown error" }
             } else {
                 info = r
                 showList = true

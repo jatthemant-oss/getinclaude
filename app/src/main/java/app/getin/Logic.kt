@@ -667,10 +667,11 @@ fun isPopularLink(u: String): Boolean = POPULAR.containsMatchIn(u)
 private val IG_STORY = Regex("instagram\\.com/stories/(?!highlights/)[^/?]+/(\\d+)")
 
 // yt-dlp ka story extractor toota hai: WebView ke login cookie se seedha Instagram se maango
-private suspend fun fetchInstaStory(link: String, mediaId: String): MediaInfo {
+private suspend fun fetchInstaStory(link: String, mediaId: String, userAgent: String?): MediaInfo {
     val cookie = android.webkit.CookieManager.getInstance().getCookie("https://www.instagram.com").orEmpty()
     check(cookie.contains("sessionid=")) { "Instagram login needed" }
-    val ua = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    val ua = userAgent ?: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    val csrf = cookie.substringAfter("csrftoken=", "").substringBefore(';')
     val item = withContext(Dispatchers.IO) {
         val c = URL("https://www.instagram.com/api/v1/media/$mediaId/info/").openConnection() as HttpURLConnection
         try {
@@ -680,8 +681,15 @@ private suspend fun fetchInstaStory(link: String, mediaId: String): MediaInfo {
             c.setRequestProperty("Cookie", cookie)
             c.setRequestProperty("User-Agent", ua)
             c.setRequestProperty("X-IG-App-ID", "936619743392459")
+            c.setRequestProperty("X-CSRFToken", csrf)
+            c.setRequestProperty("X-Requested-With", "XMLHttpRequest")
+            c.setRequestProperty("Accept", "*/*")
             c.setRequestProperty("Referer", "https://www.instagram.com/")
-            check(c.responseCode == 200) { "Instagram ${c.responseCode}" }
+            check(c.responseCode == 200) {
+                val body = c.errorStream?.bufferedReader()?.readText().orEmpty()
+                val why = runCatching { JSONObject(body).optString("message") }.getOrNull().orEmpty()
+                "Instagram ${c.responseCode} $why".trim()
+            }
             JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("items").getJSONObject(0)
         } finally {
             c.disconnect()
@@ -740,7 +748,7 @@ private fun photoStory(item: JSONObject, mediaId: String, ua: String): MediaInfo
 }
 
 suspend fun fetchInfo(link: String, headers: Map<String, String> = emptyMap()): MediaInfo {
-    IG_STORY.find(link)?.let { return enrichTrueSizes(fetchInstaStory(link, it.groupValues[1])) }
+    IG_STORY.find(link)?.let { return enrichTrueSizes(fetchInstaStory(link, it.groupValues[1], headers["User-Agent"])) }
     val req = YoutubeDLRequest(link)
     req.addOption("-J")
     req.addOption("--no-playlist")
@@ -908,7 +916,10 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             if (my == seq && phase == Phase.LOADING) fallBack(link)
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val result = runCatching { fetchInfo(link) }
+            val agent = if (IG_STORY.containsMatchIn(link))
+                mapOf("User-Agent" to android.webkit.WebSettings.getDefaultUserAgent(app).replace("; wv", ""))
+            else emptyMap()
+            val result = runCatching { fetchInfo(link, agent) }
             withContext(Dispatchers.Main) {
                 if (my != seq) return@withContext
                 val mi = result.getOrNull()

@@ -443,7 +443,7 @@ class DownloadService : Service() {
         getSystemService(NotificationManager::class.java).notify(NID, notif(job.info.title, text, if (job.progress <= 0f) -1 else pct))
     }
 
-    private fun buildRequest(job: Job, dir: File, safeFallback: Boolean): YoutubeDLRequest {
+    private fun buildRequest(job: Job, dir: File, safeFallback: Boolean, client: String? = null, anyFormat: Boolean = false): YoutubeDLRequest {
         val targetUrl = if (!job.audio && job.info.referer.isNotEmpty() && job.video?.selHeight == 0 && !job.video.probeUrl.isEmpty()) {
             job.video.probeUrl
         } else if (job.audio && job.info.referer.isNotEmpty() && job.info.bestAudioUrl.isNotEmpty()) {
@@ -461,7 +461,7 @@ class DownloadService : Service() {
             job.info.reqHeaders["Cookie"]?.let { req.addOption("--add-header", "Cookie:$it") }
         }
         if (isYoutube) {
-            val cl = if (safeFallback) YtHint.clients.firstOrNull { it != YtHint.client && it.isNotEmpty() } ?: "" else YtHint.client
+            val cl = client ?: YtHint.client
             if (cl.isNotEmpty()) req.addOption("--extractor-args", "youtube:player_client=$cl")
         }
         req.addOption("--no-playlist")
@@ -505,7 +505,7 @@ class DownloadService : Service() {
                 if (h <= 0) "b[ext=mp4][protocol=https]/bv*+ba/b/bv*"
                 else "b[height<=$h][ext=mp4][protocol=https]/bv*[height<=$h][ext=mp4][protocol=https]+ba[ext=m4a]/bv*[height<=$h][ext=mp4]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/bv*[height<=$h]/bv*+ba/b/bv*"
             }
-            req.addOption("-f", sel)
+            if (!anyFormat) req.addOption("-f", sel)
             req.addOption("--merge-output-format", "mp4")
             req.addOption("--remux-video", "mp4")
             req.addOption("--embed-metadata")
@@ -523,6 +523,9 @@ class DownloadService : Service() {
         try {
             Engine.init(app)
             var attempt = 0
+            // YouTube: har client se baari baari, aakhir me bina format shart ke
+            val ytOrder = if (YtHint.isYoutube(job.info.webUrl)) (listOf(YtHint.client) + YtHint.clients).distinct() else emptyList()
+            val maxAttempts = if (ytOrder.isEmpty()) 2 else ytOrder.size + 1
             val story = job.video?.kind?.isNotEmpty() == true || (job.audio && job.info.musicUrl.isNotEmpty())
             if (story) {
                 dir.deleteRecursively()
@@ -539,7 +542,11 @@ class DownloadService : Service() {
                     job.progress = 0f
                     job.status = if (attempt == 0) "Starting…" else "Retrying…"
                     update(job)
-                    val req = buildRequest(job, dir, safeFallback = (attempt > 0))
+                    val req = buildRequest(
+                        job, dir, safeFallback = (attempt > 0),
+                        client = if (ytOrder.isEmpty()) null else ytOrder[minOf(attempt, ytOrder.size - 1)],
+                        anyFormat = ytOrder.isNotEmpty() && attempt >= ytOrder.size
+                    )
 
                     // Single-pass monotonic progress tracker (prevents 0->100% double-fill on video+audio streams)
                     var streamIdx = 0
@@ -588,7 +595,7 @@ class DownloadService : Service() {
                     }
                     break
                 } catch (e: Exception) {
-                    if (job.cancelled || attempt >= 1) throw e
+                    if (job.cancelled || attempt >= maxAttempts - 1) throw e
                     attempt++
                     job.status = "Retrying…"
                     update(job)

@@ -558,6 +558,26 @@ private fun SavedView(vm: MainVM, ctx: Context) {
     }
     val hasFinished = allJobs.any { it.state != JobState.QUEUED && it.state != JobState.RUNNING }
 
+    var askClear by remember { mutableStateOf(false) }
+    if (askClear) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { askClear = false }) {
+            Column(
+                Modifier.width(248.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black)
+                    .border(1.dp, Color(0xFF2A2A30), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Clear history?", color = Fg, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GPill("Cancel", false, small = true) { askClear = false }
+                    GPill("Clear", true, small = true) {
+                        Queue.clearFinished()
+                        askClear = false
+                    }
+                }
+            }
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -583,7 +603,7 @@ private fun SavedView(vm: MainVM, ctx: Context) {
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .clickable { Queue.clearFinished() }
+                        .clickable { askClear = true }
                         .padding(horizontal = 6.dp, vertical = 3.dp)
                 )
             }

@@ -460,6 +460,10 @@ class DownloadService : Service() {
             req.addOption("--user-agent", job.info.reqHeaders["User-Agent"] ?: "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
             job.info.reqHeaders["Cookie"]?.let { req.addOption("--add-header", "Cookie:$it") }
         }
+        if (isYoutube) {
+            val cl = if (safeFallback) YtHint.clients.firstOrNull { it != YtHint.client && it.isNotEmpty() } ?: "" else YtHint.client
+            if (cl.isNotEmpty()) req.addOption("--extractor-args", "youtube:player_client=$cl")
+        }
         req.addOption("--no-playlist")
         req.addOption("--no-mtime")
         req.addOption("--no-check-certificates")

@@ -767,25 +767,58 @@ private fun photoStory(item: JSONObject, mediaId: String, ua: String): MediaInfo
     )
 }
 
+// YouTube: yt-dlp ka default client kabhi kabhi fail hota hai (JS runtime Android par nahi),
+// isliye alag alag player_client baari baari try karte hain aur jo chale use yaad rakhte hain
+object FetchErr { @Volatile var last: String = "" }
+
+object YtHint {
+    @Volatile var client: String = ""
+    val clients = listOf("", "android_vr", "web_embedded", "tv")
+    fun isYoutube(u: String) = u.contains("youtube.com", true) || u.contains("youtu.be", true)
+}
+
 suspend fun fetchInfo(link: String, headers: Map<String, String> = emptyMap()): MediaInfo {
     IG_STORY.find(link)?.let { return enrichTrueSizes(fetchInstaStory(link, it.groupValues[1], headers["User-Agent"])) }
-    val req = YoutubeDLRequest(link)
-    req.addOption("-J")
-    req.addOption("--no-playlist")
-    req.addOption("--no-warnings")
-    req.addOption("--no-check-certificates")
-    req.addOption("--geo-bypass")
-    req.addOption("--extractor-retries", "3")
-    req.addOption("--socket-timeout", "25")
-    headers["Referer"]?.let { req.addOption("--referer", it) }
-    headers["User-Agent"]?.let { req.addOption("--user-agent", it) }
-    headers["Cookie"]?.let { req.addOption("--add-header", "Cookie:$it") }
-    val parsed = try {
-        parseInfo(YoutubeDL.getInstance().execute(req).out, link)
-    } catch (e: Exception) {
-        sniffWebpageMedia(link) ?: throw e
+    FetchErr.last = ""
+    val yt = YtHint.isYoutube(link)
+    // Pichla chala hua client pehle, phir baaki
+    val order = if (yt) (listOf(YtHint.client) + YtHint.clients).distinct() else listOf("")
+    var lastErr: Exception? = null
+    var weakResult: MediaInfo? = null
+    var weakClient = ""
+    for (client in order) {
+        val req = YoutubeDLRequest(link)
+        req.addOption("-J")
+        req.addOption("--no-playlist")
+        req.addOption("--no-warnings")
+        req.addOption("--no-check-certificates")
+        req.addOption("--geo-bypass")
+        req.addOption("--extractor-retries", "2")
+        req.addOption("--socket-timeout", if (yt) "12" else "25")
+        if (yt && client.isNotEmpty()) req.addOption("--extractor-args", "youtube:player_client=$client")
+        headers["Referer"]?.let { req.addOption("--referer", it) }
+        headers["User-Agent"]?.let { req.addOption("--user-agent", it) }
+        headers["Cookie"]?.let { req.addOption("--add-header", "Cookie:$it") }
+        try {
+            val parsed = parseInfo(YoutubeDL.getInstance().execute(req).out, link)
+            if (yt) {
+                // Kuch clients sirf 1 format (360p) dete hain: aise result ko aakhri option rakho
+                if (parsed.videos.size <= 1 && client != order.last()) {
+                    if (weakResult == null) { weakResult = parsed; weakClient = client }
+                    continue
+                }
+                YtHint.client = client
+            }
+            return enrichTrueSizes(parsed)
+        } catch (e: Exception) {
+            lastErr = e
+            if (!yt) break
+        }
     }
-    return enrichTrueSizes(parsed)
+    weakResult?.let { YtHint.client = weakClient; return enrichTrueSizes(it) }
+    if (!yt) sniffWebpageMedia(link)?.let { return enrichTrueSizes(it) }
+    FetchErr.last = cleanErr(lastErr?.message)
+    throw lastErr ?: Exception("Could not fetch")
 }
 
 private fun isOnline(ctx: Context): Boolean {
@@ -836,14 +869,19 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val now = System.currentTimeMillis()
-            run { // update on every app open
+            // Update har open par, lekin fetch ko roke bina (max 6 sec intezaar)
+            val upd = kotlinx.coroutines.CompletableDeferred<Unit>()
+            launch {
                 engineMsg = "Updating engine…"
                 try {
                     YoutubeDL.getInstance().updateYoutubeDL(app)
                     prefs.edit().putLong("upd", now).apply()
                 } catch (e: Exception) {
                 }
+                engineMsg = ""
+                upd.complete(Unit)
             }
+            kotlinx.coroutines.withTimeoutOrNull(6_000L) { upd.await() }
             withContext(Dispatchers.Main) {
                 engineReady = true
                 engineMsg = ""
@@ -932,7 +970,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         val my = ++seq
         // Slow ya fail: error dikhane ke bajay browser
         viewModelScope.launch {
-            kotlinx.coroutines.delay(if (isPopularLink(link)) 40_000L else 10_000L)
+            kotlinx.coroutines.delay(if (YtHint.isYoutube(link)) 75_000L else if (isPopularLink(link)) 40_000L else 10_000L)
             if (my == seq && phase == Phase.LOADING) fallBack(link)
         }
         viewModelScope.launch(Dispatchers.IO) {

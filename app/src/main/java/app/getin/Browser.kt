@@ -246,7 +246,8 @@ class BrowserActivity : ComponentActivity() {
             hint = "Getting qualities…"
             delay(1200)
             val isPage = target == pageTarget
-            val r = load(target, isPage)
+            var r = load(target, isPage)
+            if (r == null && isPage) { delay(2500); r = load(target, isPage) }
             if (r == null) {
                 if (isPage) failedPage = target
                 return@LaunchedEffect
@@ -280,6 +281,7 @@ class BrowserActivity : ComponentActivity() {
         val label = when {
             isStory && busy -> "Getting this story…"
             isStory -> storyHint.ifEmpty { "Tap to get this story" }
+            failedPage.isNotEmpty() && failedPage == address && FetchErr.last.isNotEmpty() -> "⚠ " + FetchErr.last
             target != null -> hint
             address.contains("google.") -> ""
             else -> "▶ Play the video once to activate download"

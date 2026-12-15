@@ -241,9 +241,10 @@ private fun SwipeBar() {
 }
 
 @Composable
-private fun GettingMinimalView(label: String, onCancel: () -> Unit) {
+private fun GettingMinimalView(label: String, note: String, onCancel: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, color = Fg, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        if (note.isNotEmpty()) Text(note, color = Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, start = 24.dp, end = 24.dp))
         Spacer(Modifier.height(18.dp))
         SwipeBar()
         Spacer(Modifier.height(24.dp))
@@ -294,7 +295,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
                         ctx.startActivity(Intent(ctx, BrowserActivity::class.java).putExtra("url", link))
                     }
                 }
-                GettingMinimalView(if (link == null) "Fetching" else "Opening in browser…") { vm.dismiss() }
+                GettingMinimalView(if (link == null) "Fetching" else "Opening in browser…", if (link == null) "" else FetchErr.last.take(110)) { vm.dismiss() }
             }
 
             Phase.READY -> {

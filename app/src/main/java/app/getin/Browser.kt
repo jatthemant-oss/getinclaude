@@ -164,8 +164,14 @@ class BrowserActivity : ComponentActivity() {
         val haptic = LocalHapticFeedback.current
         // Master playlist pehle load hoti hai, aur list me sabse aakhir me hoti hai
         val stream = found.lastOrNull { isManifest(it) } ?: found.lastOrNull { isVideoUrl(it) } ?: found.lastOrNull()
-        val pageTarget = address.takeIf { isPopularLink(it) && it != failedPage }
-        val target = pageTarget ?: stream
+        // Insta story khud aage badhti hai: yahan auto fetch nahi, user button se chunta hai
+        val isStory = address.contains("instagram.com/stories/") && !address.contains("/highlights/")
+        val pageTarget = address.takeIf { !isStory && isPopularLink(it) && it != failedPage }
+        val target = if (isStory) null else pageTarget ?: stream
+        var picked by remember { mutableStateOf("") }
+        var taps by remember { mutableStateOf(0) }
+        var busy by remember { mutableStateOf(false) }
+        var storyHint by remember(address) { mutableStateOf("") }
 
         // Login ke baad story dobara try ho
         LaunchedEffect(address) { if (address.contains("/accounts/")) failedPage = "" }
@@ -188,10 +194,27 @@ class BrowserActivity : ComponentActivity() {
             delay(2000)
             hint = ""
         }
+        LaunchedEffect(taps) {
+            if (taps == 0) return@LaunchedEffect
+            busy = true
+            info = null
+            showList = false
+            val r = load(picked, true)
+            busy = false
+            if (r == null) {
+                storyHint = "Couldn't get it. Tap again"
+            } else {
+                info = r
+                showList = true
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+        }
         BackHandler {
             if (showList) showList = false else if (web.canGoBack()) web.goBack() else finish()
         }
         val label = when {
+            isStory && busy -> "Getting this story…"
+            isStory -> storyHint.ifEmpty { "Tap to get this story" }
             target != null -> hint
             address.contains("google.") -> ""
             else -> "▶ Play the video once to activate download"
@@ -225,6 +248,8 @@ class BrowserActivity : ComponentActivity() {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
                 val ready = info
+                val active = if (isStory) !busy else ready != null
+                val loading = if (isStory) busy else target != null && ready == null
                 if (showList && ready != null) {
                     Sheet(ready, Modifier.align(Alignment.BottomCenter))
                 } else Row(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 90.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -245,13 +270,19 @@ class BrowserActivity : ComponentActivity() {
                             .clip(CircleShape).background(Color.White).padding(4.dp)
                             .clip(CircleShape).background(Color.Black).padding(5.dp)
                             .clip(CircleShape)
-                            .background(if (ready != null) Color.White else Color(0xFF27272A))
-                            .border(5.dp, if (ready != null) Color.White else Color(0xFF3F3F46), CircleShape)
-                            .clickable(enabled = ready != null) { showList = true },
+                            .background(if (active) Color.White else Color(0xFF27272A))
+                            .border(5.dp, if (active) Color.White else Color(0xFF3F3F46), CircleShape)
+                            .clickable(enabled = active) {
+                                if (!isStory) showList = true
+                                else if (Regex("/stories/[^/?]+/\\d+").containsMatchIn(address)) {
+                                    picked = address
+                                    taps++
+                                } else storyHint = "Tap next story once"
+                            },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (target != null && ready == null) CircularProgressIndicator(Modifier.size(62.dp), color = Color.White, strokeWidth = 4.dp)
-                        val ink = if (ready != null) Color.Black else Color(0xFFA1A1AA)
+                        if (loading) CircularProgressIndicator(Modifier.size(62.dp), color = Color.White, strokeWidth = 4.dp)
+                        val ink = if (active) Color.Black else Color(0xFFA1A1AA)
                         Canvas(Modifier.size(28.dp)) {
                             val w = size.width
                             fun line(x1: Float, y1: Float, x2: Float, y2: Float) =

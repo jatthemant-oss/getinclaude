@@ -344,7 +344,7 @@ private fun buildStory(app: android.app.Application, job: Job, dir: File): File 
     val jpg = File(if (kind == "photo") dir else tmp, "$name.jpg")
     if (!job.audio) {
         val raw = File(tmp, "photo.raw")
-        fetchTo(info.webUrl, raw, info.reqHeaders)
+        fetchTo(job.video?.probeUrl?.takeIf { it.isNotEmpty() } ?: info.webUrl, raw, info.reqHeaders)
         val bmp = BitmapFactory.decodeFile(raw.absolutePath) ?: throw Exception("Photo could not be read")
         jpg.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         bmp.recycle()
@@ -480,7 +480,7 @@ class DownloadService : Service() {
             req.addOption("-N", "4")
         }
 
-        req.addOption("-o", dir.absolutePath + "/%(title).80B [%(id)s].%(ext)s")
+        req.addOption("-o", dir.absolutePath + "/%(title).60B [%(id).40B].%(ext)s")
         if (job.audio) {
             val o = job.aud
             req.addOption("-f", "ba/b")

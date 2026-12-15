@@ -722,7 +722,14 @@ fun instaItem(item: JSONObject, mediaId: String, ua: String): MediaInfo {
         thumb = item.optJSONObject("image_versions2")?.optJSONArray("candidates")?.optJSONObject(0)?.optString("url"),
         duration = item.optDouble("video_duration", 0.0).toInt(),
         site = "Instagram",
-        videos = list.map { VideoOpt(0, "${it.optInt("width")}p", "Story", 0L, it.getString("url")) },
+        videos = list.map {
+            val w = it.optInt("width")
+            VideoOpt(0, if (w > 0) "${w}p" else "Video", "Story", 0L, it.getString("url"))
+        } + listOfNotNull(
+            item.optJSONObject("image_versions2")?.optJSONArray("candidates")?.optJSONObject(0)?.optString("url")
+                ?.takeIf { it.startsWith("http") }
+                ?.let { VideoOpt(0, "Original", "JPG", 0L, it, kind = "photo") }
+        ),
         audios = listOf(AudioOpt(0, "Best MP3", "Story audio")),
         bestAudioUrl = best,
         reqHeaders = mapOf("User-Agent" to ua),

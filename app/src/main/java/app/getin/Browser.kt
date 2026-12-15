@@ -146,7 +146,9 @@ class BrowserActivity : ComponentActivity() {
         }
         if (raw.isEmpty()) return null
         return runCatching {
+            val user = link.substringAfter("/stories/").substringBefore('/')
             val info = instaItem(org.json.JSONObject(raw), id, web.settings.userAgentString)
+                .copy(uploader = user, title = "Instagram story $user $id")
             // Gaana page data me na mile to API se poochho
             val missingMusic = raw.contains("music_asset_info") && info.videos.all { it.kind == "photo" }
             if (missingMusic) null else withContext(Dispatchers.IO) { enrichTrueSizes(info) }

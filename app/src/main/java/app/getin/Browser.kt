@@ -87,8 +87,12 @@ class BrowserActivity : ComponentActivity() {
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    view.evaluateJavascript(IG_HOOK, null)
                     found.clear()
                     address = url
+                }
+                override fun onPageFinished(view: WebView, url: String) {
+                    view.evaluateJavascript(IG_HOOK, null)
                 }
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     if (url.substringBefore('#') != address.substringBefore('#')) found.clear()
@@ -132,6 +136,58 @@ class BrowserActivity : ComponentActivity() {
     }
 
     private var lastError = ""
+
+    private suspend fun readPageStory(link: String): MediaInfo? {
+        val id = link.substringBefore('?').trimEnd('/').substringAfterLast('/')
+        if (id.isEmpty() || !id.all { it.isDigit() }) return null
+        val js = "(function(){if(!window.__gi)return '';window.__giScan();return window.__gi['$id']||'';})()"
+        val raw = suspendCoroutine<String> { c ->
+            web.evaluateJavascript(js) { r -> c.resume(runCatching { JSONArray("[$r]").getString(0) }.getOrDefault("")) }
+        }
+        if (raw.isEmpty()) return null
+        return runCatching {
+            val info = instaItem(org.json.JSONObject(raw), id, web.settings.userAgentString)
+            // Gaana page data me na mile to API se poochho
+            val missingMusic = raw.contains("music_asset_info") && info.videos.all { it.kind == "photo" }
+            if (missingMusic) null else withContext(Dispatchers.IO) { enrichTrueSizes(info) }
+        }.getOrNull()
+    }
+
+    private suspend fun readShownStory(): MediaInfo? {
+        val js = """(function(){
+            function area(e){var r=e.getBoundingClientRect();
+              return Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0))*Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0));}
+            function big(t){var b=null,m=innerWidth*innerHeight*0.25;
+              document.querySelectorAll(t).forEach(function(e){var a=area(e);if(a>m){m=a;b=e;}});return b;}
+            var v=big('video');
+            if(v){return v.currentSrc.indexOf('http')===0?'v|'+v.currentSrc:'';}
+            var i=big('img');
+            return i&&i.currentSrc.indexOf('http')===0?'p|'+i.currentSrc:'';
+        })()"""
+        val got = suspendCoroutine<String> { c ->
+            web.evaluateJavascript(js) { r -> c.resume(runCatching { JSONArray("[$r]").getString(0) }.getOrDefault("")) }
+        }
+        if (got.length < 3) return null
+        val url = got.substring(2)
+        val photo = got.startsWith("p|")
+        val user = address.substringAfter("/stories/").substringBefore('/')
+        return MediaInfo(
+            webUrl = url,
+            title = "Instagram story $user " + address.trimEnd('/').substringBefore('?').substringAfterLast('/'),
+            uploader = user,
+            thumb = if (photo) url else null,
+            duration = 0,
+            site = "Instagram",
+            videos = listOf(
+                if (photo) VideoOpt(0, "Original", "JPG", 0L, url, kind = "photo")
+                else VideoOpt(0, "Video", "Story", 0L, url)
+            ),
+            audios = if (photo) emptyList() else listOf(AudioOpt(0, "Best MP3", "Story audio")),
+            bestAudioUrl = if (photo) "" else url,
+            reqHeaders = mapOf("User-Agent" to web.settings.userAgentString),
+            referer = "https://www.instagram.com/"
+        )
+    }
 
     private suspend fun load(target: String, isPage: Boolean): MediaInfo? {
         val page = web.url ?: return null
@@ -204,7 +260,9 @@ class BrowserActivity : ComponentActivity() {
             busy = true
             info = null
             showList = false
-            val r = load(picked, true)
+            val shown = readShownStory() // tap ke waqt wali, story aage badhne se pehle
+            // 1) page ka apna data, 2) Instagram API, 3) screen par dikh rahi file
+            val r = readPageStory(picked) ?: load(picked, true) ?: shown
             busy = false
             if (r == null) {
                 storyHint = "Failed: " + lastError.take(60).ifEmpty { "unknown error" }
@@ -346,3 +404,26 @@ class BrowserActivity : ComponentActivity() {
         super.onDestroy()
     }
 }
+
+// Instagram page jo data khud load karta hai, use yaad rakhta hai (video, photo, gaana)
+private const val IG_HOOK = """(function(){
+  if(window.__gi||location.hostname.indexOf('instagram.com')<0)return;
+  var m=window.__gi={};
+  function walk(o){
+    if(!o||typeof o!=='object')return;
+    if(o.image_versions2){var k=String(o.id||o.pk||'').split('_')[0];if(k)m[k]=JSON.stringify(o);}
+    for(var x in o)walk(o[x]);
+  }
+  function scan(t){
+    if(typeof t!=='string'||t.indexOf('image_versions2')<0)return;
+    t.replace('for (;;);','').split(String.fromCharCode(10)).forEach(function(l){try{walk(JSON.parse(l));}catch(e){}});
+  }
+  window.__giScan=function(){document.querySelectorAll('script[type="application/json"]').forEach(function(s){scan(s.textContent);});};
+  var f=window.fetch;
+  window.fetch=function(){return f.apply(this,arguments).then(function(r){try{r.clone().text().then(scan);}catch(e){}return r;});};
+  var o=XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open=function(){
+    this.addEventListener('load',function(){try{scan(this.responseType==='json'?JSON.stringify(this.response):this.responseText);}catch(e){}});
+    return o.apply(this,arguments);
+  };
+})()"""

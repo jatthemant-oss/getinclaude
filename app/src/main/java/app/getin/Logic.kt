@@ -672,29 +672,42 @@ private suspend fun fetchInstaStory(link: String, mediaId: String, userAgent: St
     check(cookie.contains("sessionid=")) { "Instagram login needed" }
     val ua = userAgent ?: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
     val csrf = cookie.substringAfter("csrftoken=", "").substringBefore(';')
+    val desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    val tries = listOf("i.instagram.com" to ua, "www.instagram.com" to desktop, "i.instagram.com" to desktop, "www.instagram.com" to ua)
     val item = withContext(Dispatchers.IO) {
-        val c = URL("https://www.instagram.com/api/v1/media/$mediaId/info/").openConnection() as HttpURLConnection
-        try {
-            c.connectTimeout = 10_000
-            c.readTimeout = 10_000
-            c.instanceFollowRedirects = false
-            c.setRequestProperty("Cookie", cookie)
-            c.setRequestProperty("User-Agent", ua)
-            c.setRequestProperty("X-IG-App-ID", "936619743392459")
-            c.setRequestProperty("X-CSRFToken", csrf)
-            c.setRequestProperty("X-Requested-With", "XMLHttpRequest")
-            c.setRequestProperty("Accept", "*/*")
-            c.setRequestProperty("Referer", "https://www.instagram.com/")
-            check(c.responseCode == 200) {
-                val body = c.errorStream?.bufferedReader()?.readText().orEmpty()
-                val why = runCatching { JSONObject(body).optString("message") }.getOrNull().orEmpty()
-                "Instagram ${c.responseCode} $why".trim()
+        var why = ""
+        var found: JSONObject? = null
+        for ((host, agent) in tries) {
+            val c = URL("https://$host/api/v1/media/$mediaId/info/").openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout = 8_000
+                c.readTimeout = 8_000
+                c.instanceFollowRedirects = false
+                c.setRequestProperty("Cookie", cookie)
+                c.setRequestProperty("User-Agent", agent)
+                c.setRequestProperty("X-IG-App-ID", "936619743392459")
+                c.setRequestProperty("X-CSRFToken", csrf)
+                c.setRequestProperty("X-Requested-With", "XMLHttpRequest")
+                c.setRequestProperty("Accept", "*/*")
+                c.setRequestProperty("Referer", "https://www.instagram.com/")
+                val ok = c.responseCode == 200
+                val body = (if (ok) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
+                val json = if (body.trimStart().startsWith("{")) JSONObject(body) else null
+                if (ok && json != null) found = json.optJSONArray("items")?.optJSONObject(0)
+                if (found == null) why = "Instagram ${c.responseCode} " + (json?.optString("message") ?: "sent a web page")
+            } catch (e: Exception) {
+                why = e.message.orEmpty()
+            } finally {
+                c.disconnect()
             }
-            JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("items").getJSONObject(0)
-        } finally {
-            c.disconnect()
+            if (found != null) break
         }
+        found ?: throw Exception(why)
     }
+    return instaItem(item, mediaId, ua)
+}
+
+fun instaItem(item: JSONObject, mediaId: String, ua: String): MediaInfo {
     val versions = item.optJSONArray("video_versions")
     if (versions == null || versions.length() == 0) return photoStory(item, mediaId, ua)
     val list = (0 until versions.length()).map { versions.getJSONObject(it) }

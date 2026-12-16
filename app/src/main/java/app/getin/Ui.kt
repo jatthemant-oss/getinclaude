@@ -1,5 +1,7 @@
 package app.getin
 
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.Canvas
@@ -311,43 +313,60 @@ private fun NowView(vm: MainVM, ctx: Context) {
 
                     val focus = remember { FocusRequester() }
                     LaunchedEffect(vm.editingTitle) { if (vm.editingTitle) focus.requestFocus() }
+                    val shown = vm.customTitle.ifBlank { info.title }
+                    val channel = info.uploader
+                    val meta = listOf(info.site, fmtViews(info.views), fmtAgo(info.uploadDate)).filter { it.isNotEmpty() }.joinToString(" · ")
+                    var field by remember(vm.editingTitle) {
+                        mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(vm.customTitle, androidx.compose.ui.text.TextRange(0, vm.customTitle.length)))
+                    }
                     Column(
                         Modifier.fillMaxWidth()
                             .border(1.dp, Color(0xFF1E1E23), RoundedCornerShape(20.dp))
                             .padding(12.dp)
                     ) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            GPill("✕", false, small = true) { vm.dismiss() }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(86.dp).clip(RoundedCornerShape(14.dp)).background(SubtleSurface)) {
-                                if (info.thumb != null) AsyncImage(
-                                    model = info.thumb, contentDescription = "Thumbnail",
-                                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                if (vm.editingTitle) BasicTextField(
-                                    value = vm.customTitle, onValueChange = { vm.customTitle = it }, maxLines = 3,
-                                    textStyle = TextStyle(color = Fg, fontSize = 13.5.sp, fontWeight = FontWeight.Bold),
-                                    cursorBrush = SolidColor(Fg),
-                                    modifier = Modifier.fillMaxWidth().focusRequester(focus)
-                                ) else Text(
-                                    vm.customTitle.ifBlank { info.title }, color = Fg, fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(5.dp))
-                                Text(
-                                    listOf(sub, if (info.duration > 0) dur else "").filter { it.isNotEmpty() }.joinToString(" · "),
-                                    color = Dim, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold
-                                )
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(SubtleSurface)) {
+                            if (info.thumb != null) AsyncImage(
+                                model = info.thumb, contentDescription = "Thumbnail",
+                                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
+                            )
+                            if (dur.isNotEmpty()) Text(
+                                dur, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                                    .clip(RoundedCornerShape(6.dp)).background(Color(0xCC000000))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                            Box(
+                                Modifier.align(Alignment.TopEnd).padding(8.dp).size(34.dp).clip(CircleShape)
+                                    .background(Color(0x99000000)).border(1.dp, Color(0x40FFFFFF), CircleShape)
+                                    .clickable { vm.dismiss() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(Modifier.size(13.dp)) {
+                                    val w = size.width
+                                    drawLine(Color.White, Offset(0f, 0f), Offset(w, w), 2.2.dp.toPx(), StrokeCap.Round)
+                                    drawLine(Color.White, Offset(w, 0f), Offset(0f, w), 2.2.dp.toPx(), StrokeCap.Round)
+                                }
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        if (vm.editingTitle) BasicTextField(
+                            value = field,
+                            onValueChange = { field = it; vm.customTitle = it.text },
+                            maxLines = 3,
+                            textStyle = TextStyle(color = Fg, fontSize = 13.5.sp, fontWeight = FontWeight.Bold),
+                            cursorBrush = SolidColor(Fg),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                        ) else HalfLinesText(shown)
+                        if (channel.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(channel, color = Dim, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(meta, color = Dim, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(8.dp))
                             GPill(if (vm.editingTitle) "Done" else "✎ Edit name", vm.editingTitle, small = true) {
+                                if (!vm.editingTitle && vm.customTitle.isBlank()) vm.customTitle = info.title
                                 vm.editingTitle = !vm.editingTitle
                             }
                         }
@@ -868,7 +887,7 @@ fun MinimalOledScreen(vm: MainVM) {
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
         ) {
-            Spacer(Modifier.height(130.dp))
+            Spacer(Modifier.height(88.dp))
             CompactMonoPillBar(vm = vm, activeCount = activeCount, totalCount = Queue.jobs.size)
             Spacer(Modifier.height(22.dp))
             if (vm.viewTab == 0) {
@@ -877,5 +896,25 @@ fun MinimalOledScreen(vm: MainVM) {
                 SavedView(vm, ctx)
             }
         }
+    }
+}
+
+// Title ~1.5 line: pehli line poori, doosri aadhi, phir "…"
+@Composable
+private fun HalfLinesText(text: String) {
+    val style = TextStyle(color = Fg, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val widthPx = constraints.maxWidth
+        val cut = remember(text, widthPx) {
+            val r = measurer.measure(text, style, constraints = Constraints(maxWidth = widthPx))
+            val fits = r.lineCount == 1 || (r.lineCount == 2 && r.getLineRight(1) <= widthPx * 0.5f)
+            if (fits) text else {
+                val y = (r.getLineTop(1) + r.getLineBottom(1)) / 2f
+                val off = r.getOffsetForPosition(Offset(widthPx * 0.5f - 24f, y)).coerceIn(r.getLineEnd(0), text.length)
+                text.substring(0, off).trimEnd() + "…"
+            }
+        }
+        Text(cut, style = style, maxLines = 2)
     }
 }

@@ -52,7 +52,9 @@ data class MediaInfo(
     val referer: String = "",
     val musicUrl: String = "",
     val musicStartMs: Long = 0L,
-    val musicMs: Long = 0L
+    val musicMs: Long = 0L,
+    val views: Long = 0L,
+    val uploadDate: String = ""
 )
 
 private fun js(o: JSONObject, k: String): String {
@@ -256,8 +258,32 @@ fun parseInfo(json: String, link: String): MediaInfo {
         videos = videos,
         audios = audios,
         bestAudioUrl = bestAudioUrl,
-        reqHeaders = bestAudioHeaders
+        reqHeaders = bestAudioHeaders,
+        views = o.optLong("view_count", 0L),
+        uploadDate = js(o, "upload_date")
     )
+}
+
+fun fmtViews(n: Long): String = when {
+    n <= 0L -> ""
+    n >= 1_000_000_000L -> String.format("%.1fB views", n / 1e9).replace(".0B", "B")
+    n >= 1_000_000L -> String.format("%.1fM views", n / 1e6).replace(".0M", "M")
+    n >= 1_000L -> String.format("%.1fK views", n / 1e3).replace(".0K", "K")
+    else -> "$n views"
+}
+
+fun fmtAgo(yyyymmdd: String): String {
+    if (yyyymmdd.length != 8) return ""
+    return try {
+        val d = java.time.LocalDate.parse(yyyymmdd, java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+        val days = java.time.temporal.ChronoUnit.DAYS.between(d, java.time.LocalDate.now())
+        when {
+            days < 1 -> "today"
+            days < 30 -> "$days day${if (days == 1L) "" else "s"} ago"
+            days < 365 -> "${days / 30} month${if (days / 30 == 1L) "" else "s"} ago"
+            else -> "${days / 365} year${if (days / 365 == 1L) "" else "s"} ago"
+        }
+    } catch (e: Exception) { "" }
 }
 
 private inline fun Double.ifZero(block: () -> Double): Double = if (this > 0.0) this else block()

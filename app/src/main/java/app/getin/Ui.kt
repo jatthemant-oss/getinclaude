@@ -319,55 +319,62 @@ private fun NowView(vm: MainVM, ctx: Context) {
                     var field by remember(vm.editingTitle) {
                         mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(vm.customTitle, androidx.compose.ui.text.TextRange(0, vm.customTitle.length)))
                     }
-                    Column(
+                    Box(
                         Modifier.fillMaxWidth()
                             .border(1.dp, Color(0xFF1E1E23), RoundedCornerShape(20.dp))
                             .padding(12.dp)
                     ) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(SubtleSurface)) {
-                            if (info.thumb != null) AsyncImage(
-                                model = info.thumb, contentDescription = "Thumbnail",
-                                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
-                            )
-                            if (dur.isNotEmpty()) Text(
-                                dur, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                                    .clip(RoundedCornerShape(6.dp)).background(Color(0xCC000000))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                            Box(
-                                Modifier.align(Alignment.TopEnd).padding(8.dp).size(34.dp).clip(CircleShape)
-                                    .background(Color(0x99000000)).border(1.dp, Color(0x40FFFFFF), CircleShape)
-                                    .clickable { vm.dismiss() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Canvas(Modifier.size(13.dp)) {
-                                    val w = size.width
-                                    drawLine(Color.White, Offset(0f, 0f), Offset(w, w), 2.2.dp.toPx(), StrokeCap.Round)
-                                    drawLine(Color.White, Offset(w, 0f), Offset(0f, w), 2.2.dp.toPx(), StrokeCap.Round)
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(30.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(120.dp).clip(RoundedCornerShape(18.dp)).background(SubtleSurface)) {
+                                    if (info.thumb != null) AsyncImage(
+                                        model = info.thumb, contentDescription = "Thumbnail",
+                                        contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (dur.isNotEmpty()) Text(
+                                        dur, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp)
+                                            .clip(RoundedCornerShape(6.dp)).background(Color(0xCC000000))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    if (vm.editingTitle) BasicTextField(
+                                        value = field,
+                                        onValueChange = { field = it; vm.customTitle = it.text },
+                                        maxLines = 4,
+                                        textStyle = TextStyle(color = Fg, fontSize = 13.5.sp, fontWeight = FontWeight.Bold),
+                                        cursorBrush = SolidColor(Fg),
+                                        modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                                    ) else HalfLinesText(shown)
+                                    if (channel.isNotEmpty()) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(channel, color = Dim, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(meta, color = Dim, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Spacer(Modifier.width(8.dp))
+                                GPill(if (vm.editingTitle) "Done" else "✎ Edit name", vm.editingTitle, small = true) {
+                                    if (!vm.editingTitle && vm.customTitle.isBlank()) vm.customTitle = info.title
+                                    vm.editingTitle = !vm.editingTitle
                                 }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        if (vm.editingTitle) BasicTextField(
-                            value = field,
-                            onValueChange = { field = it; vm.customTitle = it.text },
-                            maxLines = 3,
-                            textStyle = TextStyle(color = Fg, fontSize = 13.5.sp, fontWeight = FontWeight.Bold),
-                            cursorBrush = SolidColor(Fg),
-                            modifier = Modifier.fillMaxWidth().focusRequester(focus)
-                        ) else HalfLinesText(shown)
-                        if (channel.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(channel, color = Dim, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(meta, color = Dim, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Spacer(Modifier.width(8.dp))
-                            GPill(if (vm.editingTitle) "Done" else "✎ Edit name", vm.editingTitle, small = true) {
-                                if (!vm.editingTitle && vm.customTitle.isBlank()) vm.customTitle = info.title
-                                vm.editingTitle = !vm.editingTitle
+                        Box(
+                            Modifier.align(Alignment.TopEnd).size(30.dp).clip(CircleShape)
+                                .background(Color(0x99000000)).border(1.dp, Color(0x40FFFFFF), CircleShape)
+                                .clickable { vm.dismiss() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(Modifier.size(12.dp)) {
+                                val w = size.width
+                                drawLine(Color.White, Offset(0f, 0f), Offset(w, w), 2.2.dp.toPx(), StrokeCap.Round)
+                                drawLine(Color.White, Offset(w, 0f), Offset(0f, w), 2.2.dp.toPx(), StrokeCap.Round)
                             }
                         }
                     }

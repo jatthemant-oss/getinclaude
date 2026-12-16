@@ -327,7 +327,7 @@ private fun NowView(vm: MainVM, ctx: Context) {
                         Column(Modifier.fillMaxWidth()) {
                             Spacer(Modifier.height(30.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(120.dp).clip(RoundedCornerShape(18.dp)).background(SubtleSurface)) {
+                                Box(Modifier.width(150.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(SubtleSurface)) {
                                     if (info.thumb != null) AsyncImage(
                                         model = info.thumb, contentDescription = "Thumbnail",
                                         contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()

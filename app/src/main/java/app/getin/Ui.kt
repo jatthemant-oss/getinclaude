@@ -76,7 +76,7 @@ import coil.compose.AsyncImage
 private val Bg = Color(0xFF000000)
 private val SubtleSurface = Color(0xFF0B0B0D)
 private val Hairline = Color(0xFF151518)
-private val PillBorder = Color(0xFF131315)
+private val PillBorder = Color(0xFF1E1E22)
 private val Fg = Color(0xFFFFFFFF)
 private val FgInv = Color(0xFF000000)
 private val Dim = Color(0xFF8A8A93)
@@ -142,7 +142,7 @@ internal fun GPill(text: String, selected: Boolean, small: Boolean = false, colo
     Box(
         Modifier.clip(RoundedCornerShape(50))
             .background(if (selected) Fg else Color.Transparent)
-            .border(1.dp, if (selected) Fg else PillBorder, RoundedCornerShape(50))
+            .border(1.dp, if (selected) Fg else Color(0xFF2A2A30), RoundedCornerShape(50))
             .clickable(onClick = onClick)
             .padding(horizontal = if (small) 11.dp else 15.dp, vertical = if (small) 4.dp else 7.dp),
         contentAlignment = Alignment.Center
@@ -216,7 +216,7 @@ private fun MicroPill(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(if (filled) Fg else SubtleSurface)
-            .border(1.dp, if (filled) Fg else PillBorder, RoundedCornerShape(50))
+            .border(0.6.dp, if (filled) Fg else PillBorder, RoundedCornerShape(50))
             .clickable(onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 3.5.dp),
         contentAlignment = Alignment.Center
@@ -321,10 +321,11 @@ private fun NowView(vm: MainVM, ctx: Context) {
                     }
                     Box(
                         Modifier.fillMaxWidth()
-                            .border(1.dp, PillBorder, RoundedCornerShape(20.dp))
+                            .border(1.dp, Color(0xFF1E1E23), RoundedCornerShape(20.dp))
                             .padding(12.dp)
                     ) {
                         Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(30.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.width(150.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(SubtleSurface)) {
                                     if (info.thumb != null) AsyncImage(
@@ -353,17 +354,6 @@ private fun NowView(vm: MainVM, ctx: Context) {
                                         Text(channel, color = Dim, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                                Box(
-                                    Modifier.align(Alignment.Top).size(32.dp).clip(CircleShape)
-                                        .clickable { vm.dismiss() },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Canvas(Modifier.size(10.dp)) {
-                                        val w = size.width
-                                        drawLine(Dim, Offset(0f, 0f), Offset(w, w), 1.5.dp.toPx(), StrokeCap.Round)
-                                        drawLine(Dim, Offset(w, 0f), Offset(0f, w), 1.5.dp.toPx(), StrokeCap.Round)
-                                    }
-                                }
                             }
                             Spacer(Modifier.height(10.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -373,6 +363,18 @@ private fun NowView(vm: MainVM, ctx: Context) {
                                     if (!vm.editingTitle && vm.customTitle.isBlank()) vm.customTitle = info.title
                                     vm.editingTitle = !vm.editingTitle
                                 }
+                            }
+                        }
+                        Box(
+                            Modifier.align(Alignment.TopEnd).size(30.dp).clip(CircleShape)
+                                .background(Color(0x99000000)).border(1.dp, Color(0x40FFFFFF), CircleShape)
+                                .clickable { vm.dismiss() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(Modifier.size(12.dp)) {
+                                val w = size.width
+                                drawLine(Color.White, Offset(0f, 0f), Offset(w, w), 2.2.dp.toPx(), StrokeCap.Round)
+                                drawLine(Color.White, Offset(w, 0f), Offset(0f, w), 2.2.dp.toPx(), StrokeCap.Round)
                             }
                         }
                     }
@@ -801,6 +803,16 @@ private fun SavedJobRow(j: Job, ctx: Context, showDivider: Boolean) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            if (j.state == JobState.FAILED && YtHint.isYoutube(j.info.webUrl)) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Tip: Close the app and retry once.",
+                    color = Dim,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
 
         if (showDivider) {
@@ -856,8 +868,8 @@ fun MinimalOledScreen(vm: MainVM) {
                     .clip(RoundedCornerShape(50))
                     .background(SubtleSurface)
                     .border(
-                        1.dp,
-                        PillBorder,
+                        0.6.dp,
+                        if (vm.engineReady) PillBorder else Hairline,
                         RoundedCornerShape(50)
                     )
                     .clickable(enabled = vm.engineReady) { vm.updateEngine() }

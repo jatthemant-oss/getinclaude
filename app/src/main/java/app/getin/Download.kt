@@ -595,7 +595,11 @@ class DownloadService : Service() {
                     }
                     break
                 } catch (e: Exception) {
-                    if (job.cancelled || attempt >= maxAttempts - 1) throw e
+                    if (job.cancelled || attempt >= maxAttempts - 1) {
+                            // Fail hone par yaad rakha hua client reset, taaki agli baar saaf shuru ho
+                            if (ytOrder.isNotEmpty()) YtHint.client = "default,-tv"
+                            throw e
+                        }
                     attempt++
                     job.status = "Retrying…"
                     update(job)

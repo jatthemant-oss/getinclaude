@@ -798,8 +798,9 @@ private fun photoStory(item: JSONObject, mediaId: String, ua: String): MediaInfo
 object FetchErr { @Volatile var last: String = "" }
 
 object YtHint {
-    @Volatile var client: String = ""
-    val clients = listOf("", "android_vr", "web_embedded", "tv")
+    // "tv" client bahut videos ko galti se "DRM protected" bata deta hai, isliye hata diya
+    @Volatile var client: String = "default,-tv"
+    val clients = listOf("default,-tv", "android_vr", "web_embedded", "web_safari", "mweb")
     fun isYoutube(u: String) = u.contains("youtube.com", true) || u.contains("youtu.be", true)
 }
 

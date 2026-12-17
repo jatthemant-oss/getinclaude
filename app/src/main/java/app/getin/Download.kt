@@ -65,6 +65,8 @@ class Job(
     var savedName by mutableStateOf("")
     @Volatile
     var cancelled = false
+    var autoRetried = false
+    var softRetried = false
 }
 
 object Queue {
@@ -524,7 +526,9 @@ class DownloadService : Service() {
             Engine.init(app)
             var attempt = 0
             // YouTube: har client se baari baari, aakhir me bina format shart ke
-            val ytOrder = if (YtHint.isYoutube(job.info.webUrl)) (listOf(YtHint.client) + YtHint.clients).distinct() else emptyList()
+            val ytOrder = if (YtHint.isYoutube(job.info.webUrl)) (listOf(job.info.ytClient.ifEmpty { YtHint.client }) + YtHint.clients).distinct() else emptyList()
+            val tried = mutableListOf<String>()
+            val msgs = mutableListOf<String>()
             val maxAttempts = if (ytOrder.isEmpty()) 2 else ytOrder.size + 1
             val story = job.video?.kind?.isNotEmpty() == true || (job.audio && job.info.musicUrl.isNotEmpty())
             if (story) {
@@ -595,11 +599,28 @@ class DownloadService : Service() {
                     }
                     break
                 } catch (e: Exception) {
-                    if (job.cancelled || attempt >= maxAttempts - 1) {
-                            // Fail hone par yaad rakha hua client reset, taaki agli baar saaf shuru ho
-                            if (ytOrder.isNotEmpty()) YtHint.client = "default,-tv"
-                            throw e
+                    if (ytOrder.isNotEmpty()) {
+                        val label = ytOrder[minOf(attempt, ytOrder.size - 1)].ifEmpty { "default" }.let { if (attempt >= ytOrder.size) "any" else it }
+                        val m = cleanErr(e.message)
+                        val tag = when {
+                            m.contains("DRM", true) -> "DRM"
+                            m.contains("Requested format", true) -> "no format"
+                            m.contains("403") -> "403"
+                            m.contains("Sign in", true) || m.contains("bot", true) -> "sign-in"
+                            else -> m.take(18)
                         }
+                        tried.add("$label $tag")
+                        msgs.add(m)
+                    }
+                    if (job.cancelled || attempt >= maxAttempts - 1) {
+                        if (ytOrder.isNotEmpty()) {
+                            YtHint.client = "" // saaf shuruaat agli baar
+                            // DRM galat ho sakta hai: asli wajah (non-DRM) pehle dikhao
+                            val first = msgs.firstOrNull { !it.contains("DRM", true) } ?: cleanErr(e.message)
+                            throw Exception(first + " · tried: " + tried.joinToString(", "))
+                        }
+                        throw e
+                    }
                     attempt++
                     job.status = "Retrying…"
                     update(job)
@@ -648,11 +669,25 @@ class DownloadService : Service() {
                 job.state = JobState.CANCELLED
                 job.status = "Cancelled"
             } else {
+                val offline = (e.message ?: "").contains("resolve host", true) || (e.message ?: "").contains("Network is unreachable", true)
+                if (YtHint.isYoutube(job.info.webUrl) && !job.softRetried && !offline) {
+                    // Pehle saaf shuruaat se ek baar andar hi dobara, restart ke bina
+                    job.softRetried = true
+                    YtHint.client = ""
+                    runCatching { YoutubeDL.getInstance().destroyProcessById(job.id) }
+                    job.progress = 0f
+                    job.status = "Retrying…"
+                    job.state = JobState.QUEUED
+                    return
+                }
                 job.error = cleanErr(e.message)
                 job.state = JobState.FAILED
                 job.status = "Failed"
+                // YouTube me fail: app khud band-khul ke ek baar dobara try karta hai
+                if (YtHint.isYoutube(job.info.webUrl) && !job.error.contains("No internet", true)) Restart.retryDownload(app, job)
             }
         } finally {
+            runCatching { YoutubeDL.getInstance().destroyProcessById(job.id) }
             dir.deleteRecursively()
         }
     }

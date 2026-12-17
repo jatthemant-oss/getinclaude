@@ -192,6 +192,9 @@ class BrowserActivity : ComponentActivity() {
     }
 
     private suspend fun load(target: String, isPage: Boolean): MediaInfo? {
+        FetchCtl.cancelCurrent()
+        val pid = "b-" + System.nanoTime()
+        FetchCtl.current = pid
         val page = web.url ?: return null
         val title = web.title?.takeIf { it.isNotBlank() } ?: "Web media"
         val headers = mutableMapOf("User-Agent" to web.settings.userAgentString, "Referer" to page)
@@ -199,7 +202,7 @@ class BrowserActivity : ComponentActivity() {
         val got = withContext(Dispatchers.IO) {
             runCatching {
                 val story = target.contains("/stories/") && target.contains("instagram.com")
-                fetchInfo(target, if (!isPage) headers else if (story) mapOf("User-Agent" to headers.getValue("User-Agent")) else emptyMap())
+                fetchInfo(target, if (!isPage) headers else if (story) mapOf("User-Agent" to headers.getValue("User-Agent")) else emptyMap(), pid)
             }.onFailure { lastError = it.message.orEmpty() }.getOrNull()
         }
         if (isPage) return got
@@ -404,6 +407,7 @@ class BrowserActivity : ComponentActivity() {
     private fun HorizontalLine() = Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
 
     override fun onDestroy() {
+        FetchCtl.cancelCurrent()
         web.destroy()
         super.onDestroy()
     }

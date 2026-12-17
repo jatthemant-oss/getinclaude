@@ -13,7 +13,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Queue.load(this)
-        if (savedInstanceState == null) handle(intent)
+        if (savedInstanceState == null) {
+            handle(intent)
+            Restart.resume(this, vm)
+        }
         setContent { GetInApp(vm) }
     }
 
@@ -22,8 +25,14 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        AppState.visible = true
+    }
+
     override fun onStop() {
         super.onStop()
+        AppState.visible = false
         if (vm.browserLink != null) vm.dismiss()
     }
 

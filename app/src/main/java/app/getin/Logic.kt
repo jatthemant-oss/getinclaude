@@ -54,7 +54,8 @@ data class MediaInfo(
     val musicStartMs: Long = 0L,
     val musicMs: Long = 0L,
     val views: Long = 0L,
-    val uploadDate: String = ""
+    val uploadDate: String = "",
+    val ytClient: String = ""
 )
 
 private fun js(o: JSONObject, k: String): String {
@@ -797,14 +798,25 @@ private fun photoStory(item: JSONObject, mediaId: String, ua: String): MediaInfo
 // isliye alag alag player_client baari baari try karte hain aur jo chale use yaad rakhte hain
 object FetchErr { @Volatile var last: String = "" }
 
+// Chhute hue fetch peeche na chalte rahein: ek baar me ek hi fetch, aur rokte hi uska process band
+object FetchCtl {
+    @Volatile var current: String = ""
+    fun cancelCurrent() {
+        val id = current
+        current = ""
+        if (id.isNotEmpty()) runCatching { YoutubeDL.getInstance().destroyProcessById(id) }
+    }
+}
+
 object YtHint {
-    // "tv" client bahut videos ko galti se "DRM protected" bata deta hai, isliye hata diya
-    @Volatile var client: String = "default,-tv"
-    val clients = listOf("default,-tv", "android_vr", "web_embedded", "web_safari", "mweb")
+    // "tv" kai videos me asli formats deta hai, par kabhi galti se "DRM" bolta hai: isliye har tareeka
+    // baari baari try hota hai, aur Failed me har tareeke ka natija likha aata hai
+    @Volatile var client: String = ""
+    val clients = listOf("", "android_vr", "web_embedded", "web_safari", "mweb", "tv")
     fun isYoutube(u: String) = u.contains("youtube.com", true) || u.contains("youtu.be", true)
 }
 
-suspend fun fetchInfo(link: String, headers: Map<String, String> = emptyMap()): MediaInfo {
+suspend fun fetchInfo(link: String, headers: Map<String, String> = emptyMap(), pid: String? = null): MediaInfo {
     IG_STORY.find(link)?.let { return enrichTrueSizes(fetchInstaStory(link, it.groupValues[1], headers["User-Agent"])) }
     FetchErr.last = ""
     val yt = YtHint.isYoutube(link)
@@ -814,6 +826,7 @@ suspend fun fetchInfo(link: String, headers: Map<String, String> = emptyMap()): 
     var weakResult: MediaInfo? = null
     var weakClient = ""
     for (client in order) {
+        if (pid != null && FetchCtl.current != pid) throw Exception("Cancelled")
         val req = YoutubeDLRequest(link)
         req.addOption("-J")
         req.addOption("--no-playlist")
@@ -827,7 +840,8 @@ suspend fun fetchInfo(link: String, headers: Map<String, String> = emptyMap()): 
         headers["User-Agent"]?.let { req.addOption("--user-agent", it) }
         headers["Cookie"]?.let { req.addOption("--add-header", "Cookie:$it") }
         try {
-            val parsed = parseInfo(YoutubeDL.getInstance().execute(req).out, link)
+            val out = if (pid != null) YoutubeDL.getInstance().execute(req, pid) { _, _, _ -> }.out else YoutubeDL.getInstance().execute(req).out
+            val parsed = parseInfo(out, link)
             if (yt) {
                 // Kuch clients sirf 1 format (360p) dete hain: aise result ko aakhri option rakho
                 if (parsed.videos.size <= 1 && client != order.last()) {
@@ -836,13 +850,13 @@ suspend fun fetchInfo(link: String, headers: Map<String, String> = emptyMap()): 
                 }
                 YtHint.client = client
             }
-            return enrichTrueSizes(parsed)
+            return enrichTrueSizes(if (yt) parsed.copy(ytClient = client) else parsed)
         } catch (e: Exception) {
             lastErr = e
             if (!yt) break
         }
     }
-    weakResult?.let { YtHint.client = weakClient; return enrichTrueSizes(it) }
+    weakResult?.let { YtHint.client = weakClient; return enrichTrueSizes(it.copy(ytClient = weakClient)) }
     if (!yt) sniffWebpageMedia(link)?.let { return enrichTrueSizes(it) }
     FetchErr.last = cleanErr(lastErr?.message)
     throw lastErr ?: Exception("Could not fetch")
@@ -872,6 +886,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     var savedFilter by mutableIntStateOf(0)  // 0 = All, 1 = Video, 2 = MP3
     var error by mutableStateOf("")
     var browserLink by mutableStateOf<String?>(null)
+    var noRestart = false
     var engineReady by mutableStateOf(false)
     var engineMsg by mutableStateOf("Preparing engine…")
     private var updating = false
@@ -963,6 +978,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun dismiss() {
+        FetchCtl.cancelCurrent()
         seq++
         autoStart = false
         browserLink = null
@@ -994,7 +1010,10 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             } else autoStart = true
             return
         }
+        FetchCtl.cancelCurrent()
         val my = ++seq
+        val pid = "fetch-$my"
+        FetchCtl.current = pid
         // Slow ya fail: error dikhane ke bajay browser
         viewModelScope.launch {
             kotlinx.coroutines.delay(if (YtHint.isYoutube(link)) 75_000L else if (isPopularLink(link)) 40_000L else 10_000L)
@@ -1004,7 +1023,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             val agent = if (IG_STORY.containsMatchIn(link))
                 mapOf("User-Agent" to android.webkit.WebSettings.getDefaultUserAgent(app).replace("; wv", ""))
             else emptyMap()
-            val result = runCatching { fetchInfo(link, agent) }
+            val result = runCatching { fetchInfo(link, agent, pid) }
             withContext(Dispatchers.Main) {
                 if (my != seq) return@withContext
                 val mi = result.getOrNull()
@@ -1019,8 +1038,20 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val softTried = mutableSetOf<String>()
+
     private fun fallBack(link: String) {
+        FetchCtl.cancelCurrent()
         seq++
+        // YouTube: pehle purani yaadasht saaf karke ek baar andar hi dobara try
+        if (YtHint.isYoutube(link) && isOnline(app) && softTried.add(link)) {
+            YtHint.client = ""
+            url = link
+            analyze()
+            return
+        }
+        // YouTube: browser kholne se pehle ek baar app khud band-khul ke dobara try karta hai
+        if (!noRestart && YtHint.isYoutube(link) && isOnline(app) && Restart.retryFetch(app, link)) return
         if (isOnline(app)) {
             browserLink = link
         } else {

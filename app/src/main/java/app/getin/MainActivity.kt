@@ -17,7 +17,8 @@ class MainActivity : ComponentActivity() {
             handle(intent)
             Restart.resume(this, vm)
         }
-        setContent { GetInApp(vm) }
+        Gate.init(this)
+        setContent { if (Gate.blocked) BlockedScreen() else GetInApp(vm) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppState.visible = true
+        Gate.check(this)
     }
 
     override fun onStop() {

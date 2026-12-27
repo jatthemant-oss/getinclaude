@@ -1,5 +1,7 @@
 package app.getin
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.StrokeCap
@@ -131,7 +133,13 @@ fun GetInApp(vm: MainVM) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Image(painterResource(R.drawable.getin_wordmark), "getIn", Modifier.height(56.dp))
+                val logoCtx = androidx.compose.ui.platform.LocalContext.current
+                Image(
+                    painterResource(R.drawable.getin_wordmark), "getIn",
+                    Modifier.height(56.dp).pointerInput(Unit) {
+                        detectTapGestures(onLongPress = { Gate.showId(logoCtx) })
+                    }
+                )
             }
         }
     }

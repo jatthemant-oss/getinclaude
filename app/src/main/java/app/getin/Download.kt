@@ -402,13 +402,17 @@ class DownloadService : Service() {
     }
 
     private fun loop() {
+        var lastWasYoutube = false
         while (true) {
             val job = synchronized(lock) {
                 val n = Queue.jobs.lastOrNull { it.state == JobState.QUEUED }
                 if (n == null) looping = false else n.state = JobState.RUNNING
                 n
             } ?: break
+            val yt = YtHint.isYoutube(job.info.webUrl)
+            if (yt && lastWasYoutube) Thread.sleep(2000)
             runJob(job)
+            lastWasYoutube = yt
         }
         synchronized(lock) {
             if (!looping) {
@@ -526,7 +530,9 @@ class DownloadService : Service() {
             Engine.init(app)
             var attempt = 0
             // YouTube: har client se baari baari, aakhir me bina format shart ke
-            val ytOrder = if (YtHint.isYoutube(job.info.webUrl)) (listOf(job.info.ytClient.ifEmpty { YtHint.client }) + YtHint.clients).distinct() else emptyList()
+            val ytOrder = if (YtHint.isYoutube(job.info.webUrl))
+                (listOf(job.info.ytClient.ifEmpty { YtHint.client }) + YtHint.clients).map { if (it == "default") "" else it }.distinct()
+            else emptyList()
             val tried = mutableListOf<String>()
             val msgs = mutableListOf<String>()
             val maxAttempts = if (ytOrder.isEmpty()) 2 else ytOrder.size + 1
@@ -677,6 +683,13 @@ class DownloadService : Service() {
                     runCatching { YoutubeDL.getInstance().destroyProcessById(job.id) }
                     job.progress = 0f
                     job.status = "Retrying…"
+                    update(job)
+                    Thread.sleep(3500)
+                    if (job.cancelled) {
+                        job.state = JobState.CANCELLED
+                        job.status = "Cancelled"
+                        return
+                    }
                     job.state = JobState.QUEUED
                     return
                 }

@@ -850,13 +850,13 @@ suspend fun fetchInfo(link: String, headers: Map<String, String> = emptyMap(), p
                 }
                 YtHint.client = client
             }
-            return enrichTrueSizes(if (yt) parsed.copy(ytClient = client) else parsed)
+            return enrichTrueSizes(if (yt) parsed.copy(ytClient = client.ifEmpty { "default" }) else parsed)
         } catch (e: Exception) {
             lastErr = e
             if (!yt) break
         }
     }
-    weakResult?.let { YtHint.client = weakClient; return enrichTrueSizes(it.copy(ytClient = weakClient)) }
+    weakResult?.let { YtHint.client = weakClient; return enrichTrueSizes(it.copy(ytClient = weakClient.ifEmpty { "default" })) }
     if (!yt) sniffWebpageMedia(link)?.let { return enrichTrueSizes(it) }
     FetchErr.last = cleanErr(lastErr?.message)
     throw lastErr ?: Exception("Could not fetch")
